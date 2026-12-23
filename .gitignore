@@ -1,0 +1,31 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+
+# Environments
+.venv/
+venv/
+.env
+
+# Tooling caches
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+
+# Gateway database (cache, keys, request log) and benchmark scratch files
+*.sqlite3
+*.sqlite3-wal
+*.sqlite3-shm
+*.db
+bench-out/
+
+# Editors / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

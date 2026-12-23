@@ -1,0 +1,57 @@
+from pathlib import Path
+
+import pytest
+from pydantic import ValidationError
+
+from llmgateway.config import DEFAULT_PRICES, Settings, parse_prices
+
+
+def test_defaults():
+    settings = Settings.from_env()
+    assert settings.upstream_url == "https://api.anthropic.com"
+    assert settings.upstream_api_key is None
+    assert settings.db_path == Path("gateway.sqlite3")
+    assert settings.cache_ttl_s == 3600
+    assert settings.max_retries == 4
+    assert settings.prices == DEFAULT_PRICES
+
+
+def test_env_overrides(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setenv("GATEWAY_UPSTREAM_URL", "http://localhost:9000/")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-test")
+    monkeypatch.setenv("GATEWAY_CACHE_TTL", "0")
+    monkeypatch.setenv("GATEWAY_CACHE_SHARED", "true")
+    monkeypatch.setenv("GATEWAY_MAX_RETRIES", "0")
+    monkeypatch.setenv("GATEWAY_RETRY_TOTAL_TIMEOUT", "2.5")
+    monkeypatch.setenv("GATEWAY_PRICES", '{"claude-opus-5": [5, 25]}')
+
+    settings = Settings.from_env()
+
+    assert settings.upstream_url == "http://localhost:9000"
+    assert settings.upstream_api_key == "sk-test"
+    assert settings.cache_ttl_s == 0
+    assert settings.cache_shared is True
+    assert settings.max_retries == 0
+    assert settings.retry_total_timeout_s == 2.5
+    assert settings.prices["claude-opus-5"] == (5.0, 25.0)
+    assert settings.prices["claude-opus-5-5"] == DEFAULT_PRICES["claude-opus-5-5"]
+
+
+def test_empty_env_value_means_default(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setenv("GATEWAY_MAX_RETRIES", "")
+    assert Settings.from_env().max_retries == 4
+
+
+def test_invalid_values_are_rejected(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setenv("GATEWAY_MAX_RETRIES", "-1")
+    with pytest.raises(ValidationError):
+        Settings.from_env()
+
+
+@pytest.mark.parametrize(
+    "raw",
+    ["not json", "[1, 2]", '{"m": [1]}', '{"m": [1, -2]}', '{"m": ["1", 2]}', '{"m": [true, 1]}'],
+)
+def test_bad_prices(raw: str):
+    with pytest.raises(ValueError, match="GATEWAY_PRICES"):
+        parse_prices(raw)

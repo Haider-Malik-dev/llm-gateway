@@ -1,0 +1,90 @@
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+
+from pydantic import BaseModel, Field, field_validator
+
+DEFAULT_MODEL = "claude-opus-5-5"
+DEFAULT_UPSTREAM_URL = "https://api.anthropic.com"
+
+# USD per 1M tokens as (input, output), list prices. Cache writes are charged at 1.25x the
+# input price and cache reads at 0.1x (see usage.estimate_cost). This is the one place to
+# update when prices change; GATEWAY_PRICES can add or override models without a release.
+DEFAULT_PRICES: dict[str, tuple[float, float]] = {
+    "claude-opus-5-5": (4.00, 20.00),
+    "claude-sonnet-5-5": (2.00, 10.00),
+    "claude-haiku-5-5": (0.10, 0.50),
+}
+
+# Settings field -> environment variable. ANTHROPIC_API_KEY is the key the gateway itself
+# uses upstream; clients never see it.
+ENV_NAMES = {
+    "upstream_url": "GATEWAY_UPSTREAM_URL",
+    "upstream_api_key": "ANTHROPIC_API_KEY",
+    "upstream_timeout_s": "GATEWAY_UPSTREAM_TIMEOUT",
+    "db_path": "GATEWAY_DB",
+    "cache_ttl_s": "GATEWAY_CACHE_TTL",
+    "cache_shared": "GATEWAY_CACHE_SHARED",
+    "max_retries": "GATEWAY_MAX_RETRIES",
+    "retry_base_delay_s": "GATEWAY_RETRY_BASE_DELAY",
+    "retry_max_delay_s": "GATEWAY_RETRY_MAX_DELAY",
+    "retry_total_timeout_s": "GATEWAY_RETRY_TOTAL_TIMEOUT",
+    "admin_token": "GATEWAY_ADMIN_TOKEN",
+}
+
+
+class Settings(BaseModel):
+    upstream_url: str = DEFAULT_UPSTREAM_URL
+    upstream_api_key: str | None = None
+    upstream_timeout_s: float = Field(default=600.0, gt=0)
+    db_path: Path = Path("gateway.sqlite3")
+    # 0 turns the response cache off.
+    cache_ttl_s: int = Field(default=3600, ge=0)
+    # False keeps each client key's cache entries separate.
+    cache_shared: bool = False
+    # 0 turns retries off.
+    max_retries: int = Field(default=4, ge=0, le=20)
+    retry_base_delay_s: float = Field(default=0.5, gt=0)
+    retry_max_delay_s: float = Field(default=8.0, gt=0)
+    # Wall-clock cap on one request's retrying, measured from the first attempt.
+    retry_total_timeout_s: float = Field(default=30.0, ge=0)
+    # When set, GET /stats requires it as a bearer token.
+    admin_token: str | None = None
+    prices: dict[str, tuple[float, float]] = Field(default_factory=lambda: dict(DEFAULT_PRICES))
+
+    @field_validator("upstream_url")
+    @classmethod
+    def _strip_slash(cls, value: str) -> str:
+        return value.rstrip("/")
+
+    @classmethod
+    def from_env(cls) -> Settings:
+        values: dict[str, object] = {
+            field: os.environ[name] for field, name in ENV_NAMES.items() if os.environ.get(name)
+        }
+        raw_prices = os.environ.get("GATEWAY_PRICES")
+        if raw_prices:
+            values["prices"] = {**DEFAULT_PRICES, **parse_prices(raw_prices)}
+        return cls.model_validate(values)
+
+
+def parse_prices(raw: str) -> dict[str, tuple[float, float]]:
+    """Parse GATEWAY_PRICES, a JSON object of model -> [input, output] USD per 1M tokens."""
+    try:
+        data = json.loads(raw)
+    except json.JSONDecodeError as exc:
+        raise ValueError(f"GATEWAY_PRICES is not valid JSON: {exc}") from exc
+    if not isinstance(data, dict):
+        raise ValueError("GATEWAY_PRICES must be a JSON object of model -> [input, output]")
+    prices: dict[str, tuple[float, float]] = {}
+    for model, pair in data.items():
+        if not (isinstance(pair, list) and len(pair) == 2 and all(map(_is_price, pair))):
+            raise ValueError(f"GATEWAY_PRICES[{model!r}] must be [input, output], both >= 0")
+        prices[model] = (float(pair[0]), float(pair[1]))
+    return prices
+
+
+def _is_price(value: object) -> bool:
+    return isinstance(value, int | float) and not isinstance(value, bool) and value >= 0
