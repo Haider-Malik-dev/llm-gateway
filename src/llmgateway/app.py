@@ -3,30 +3,45 @@ from __future__ import annotations
 import json
 import math
 import random
+import secrets
 import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from dataclasses import dataclass
 from typing import Any
 
+import anyio
 import httpx
 from dotenv import load_dotenv
-from fastapi import FastAPI, Request
-from fastapi.responses import JSONResponse, Response
+from fastapi import FastAPI, Query, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse, Response, StreamingResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from llmgateway import __version__
 from llmgateway.cache import ResponseCache, cache_key, response_is_cacheable, skip_reason
 from llmgateway.config import Settings
 from llmgateway.db import connect
-from llmgateway.errors import error_response
+from llmgateway.errors import error_body, error_response
 from llmgateway.keys import ApiKey, KeyStore, OverBudget
+from llmgateway.requestlog import LogEntry, RequestLog
 from llmgateway.retry import RetryPolicy, UpstreamResult, send_with_retries
-from llmgateway.usage import Usage
+from llmgateway.usage import SSEUsageTracker, Usage, estimate_cost
 
 # Client headers that change what the API does. Everything else, including the client's
 # own credentials, stays at the gateway.
 FORWARD_REQUEST_HEADERS = ("anthropic-version", "anthropic-beta")
 FORWARD_RESPONSE_HEADERS = ("request-id", "retry-after", "retry-after-ms", "x-should-retry")
+
+
+@dataclass
+class _Call:
+    """What is known about one request so far, for its log row."""
+
+    started: float
+    key: ApiKey | None = None
+    model: str | None = None
+    stream: bool = False
 
 
 class Gateway:
@@ -56,22 +71,27 @@ class Gateway:
         self.db = connect(settings.db_path)
         self.keys = KeyStore(self.db)
         self.cache = ResponseCache(self.db, settings.cache_ttl_s)
+        self.log = RequestLog(self.db)
 
     async def aclose(self) -> None:
         await self.http.aclose()
         self.db.close()
 
     async def messages(self, request: Request) -> Response:
+        call = _Call(started=time.perf_counter())
         key = self._authenticate(request)
         if isinstance(key, Response):
-            return key
+            return self._finish(call, key, error="authentication_error")
+        call.key = key
         raw = await request.body()
         body = _parse_body(raw)
         if isinstance(body, Response):
-            return body
+            return self._finish(call, body, error="invalid_request_error")
+        call.model = body["model"] if isinstance(body.get("model"), str) else None
+        call.stream = body.get("stream") is True
         over = self.keys.check_budget(key)
         if over is not None:
-            return self._over_budget(key, over)
+            return self._finish(call, self._over_budget(key, over), error="budget_exceeded")
 
         key_for_cache: str | None = None
         cache_state = "bypass"
@@ -79,29 +99,149 @@ class Gateway:
             key_for_cache = self._cache_key(key, body, request)
             hit = self.cache.get(key_for_cache)
             if hit is not None:
-                return Response(
+                response = Response(
                     hit.body, media_type="application/json", headers={"x-gateway-cache": "hit"}
                 )
+                usage = Usage(input_tokens=hit.input_tokens, output_tokens=hit.output_tokens)
+                return self._finish(call, response, usage=usage, model=hit.model, cache_hit=True)
             cache_state = "miss"
 
         result = await send_with_retries(
             self.http,
             lambda: self._upstream_request(request, raw),
             self.policy,
+            stream=call.stream,
             rng=self.rng,
         )
         if result.response is None:
-            return self._transport_failure(result)
+            error = "timeout" if isinstance(result.error, httpx.TimeoutException) else "connection"
+            return self._finish(call, self._transport_failure(result), result=result, error=error)
         upstream = result.response
+        if call.stream:
+            if upstream.status_code == 200:
+                return self._stream(call, upstream, result)
+            await upstream.aread()  # an error answer is one small JSON body, not a stream
+            await upstream.aclose()
+
+        usage = model = error = None
         if upstream.status_code == 200:
             message = _json_object(upstream.content)
             usage = Usage.from_message(message)
-            self.keys.add_usage(key.id, usage.total_input_tokens, usage.output_tokens)
+            model = message.get("model") if message else None
             if key_for_cache and message is not None and response_is_cacheable(message):
-                self.cache.put(key_for_cache, upstream.content, message.get("model"), usage)
+                self.cache.put(key_for_cache, upstream.content, model, usage)
+        else:
+            error = _error_type(upstream.content)
         response = self._relay(upstream, result)
         response.headers["x-gateway-cache"] = cache_state
+        return self._finish(call, response, result=result, usage=usage, model=model, error=error)
+
+    def _stream(
+        self, call: _Call, upstream: httpx.Response, result: UpstreamResult
+    ) -> StreamingResponse:
+        """Pass the event stream through as it arrives, reading usage on the way past."""
+        tracker = SSEUsageTracker()
+        headers = _passthrough_headers(upstream.headers)
+        headers.update(self._gateway_headers(result))
+        headers["x-gateway-cache"] = "bypass"
+
+        async def relay() -> AsyncIterator[bytes]:
+            error: str | None = None
+            try:
+                async for chunk in upstream.aiter_bytes():
+                    tracker.feed(chunk)
+                    yield chunk
+            except httpx.HTTPError as exc:
+                # Too late for a status code; an error event makes SDK clients raise
+                # instead of treating a cut-off stream as a complete answer.
+                error = "upstream_stream_broken"
+                body = error_body("api_error", f"upstream stream broke: {type(exc).__name__}")
+                yield f"event: error\ndata: {json.dumps(body)}\n\n".encode()
+            except BaseException:
+                error = "client_disconnected"
+                raise
+            finally:
+                self._record(
+                    call,
+                    upstream.status_code,
+                    result=result,
+                    usage=tracker.usage,
+                    model=tracker.model,
+                    error=error or tracker.error_type,
+                )
+                # Shielded: after a client disconnect the surrounding scope is cancelled,
+                # and the upstream connection still has to be released.
+                with anyio.CancelScope(shield=True):
+                    await upstream.aclose()
+
+        return StreamingResponse(
+            relay(),
+            headers=headers,
+            media_type=upstream.headers.get("content-type", "text/event-stream"),
+        )
+
+    def _finish(
+        self,
+        call: _Call,
+        response: Response,
+        *,
+        result: UpstreamResult | None = None,
+        usage: Usage | None = None,
+        model: str | None = None,
+        cache_hit: bool = False,
+        error: str | None = None,
+    ) -> Response:
+        self._record(
+            call,
+            response.status_code,
+            result=result,
+            usage=usage,
+            model=model,
+            cache_hit=cache_hit,
+            error=error,
+        )
         return response
+
+    def _record(
+        self,
+        call: _Call,
+        status: int,
+        *,
+        result: UpstreamResult | None,
+        usage: Usage | None,
+        model: str | None,
+        cache_hit: bool = False,
+        error: str | None = None,
+    ) -> None:
+        """Write the log row and, for tokens the upstream actually spent, charge the key."""
+        usage = usage or Usage()
+        model = model or call.model
+        if cache_hit:
+            cost: float | None = 0.0
+        elif usage.total_input_tokens or usage.output_tokens:
+            cost = estimate_cost(self.settings.prices, model, usage)
+            if call.key is not None:
+                self.keys.add_usage(call.key.id, usage.total_input_tokens, usage.output_tokens)
+        else:
+            cost = None if status == 200 else 0.0
+        self.log.record(
+            LogEntry(
+                ts=time.time(),
+                key_id=call.key.id if call.key else None,
+                client=call.key.name if call.key else None,
+                model=model,
+                stream=call.stream,
+                status=status,
+                latency_ms=round((time.perf_counter() - call.started) * 1000, 3),
+                upstream_ms=result.upstream_ms if result else None,
+                retries=result.retries if result else 0,
+                cache_hit=cache_hit,
+                input_tokens=usage.total_input_tokens,
+                output_tokens=usage.output_tokens,
+                cost_usd=cost,
+                error=error,
+            )
+        )
 
     def _authenticate(self, request: Request) -> ApiKey | Response:
         # The SDK sends api_key as x-api-key; a bearer token works for other clients.
@@ -185,6 +325,14 @@ class Gateway:
             504 if timed_out else 502, message, headers=self._gateway_headers(result)
         )
 
+    def stats_allowed(self, request: Request) -> bool:
+        token = self.settings.admin_token
+        if not token:
+            return True
+        scheme, _, given = request.headers.get("authorization", "").partition(" ")
+        given = given.strip() if scheme.lower() == "bearer" else request.headers.get("x-api-key")
+        return bool(given) and secrets.compare_digest(given.encode(), token.encode())
+
 
 def _parse_body(raw: bytes) -> dict[str, Any] | Response:
     try:
@@ -202,6 +350,11 @@ def _json_object(raw: bytes) -> dict[str, Any] | None:
     except (UnicodeDecodeError, json.JSONDecodeError):
         return None
     return value if isinstance(value, dict) else None
+
+
+def _error_type(raw: bytes) -> str:
+    error = (_json_object(raw) or {}).get("error")
+    return error.get("type", "unknown") if isinstance(error, dict) else "unknown"
 
 
 def _passthrough_headers(upstream: httpx.Headers) -> dict[str, str]:
@@ -237,6 +390,11 @@ def create_app(
         # Unknown paths and methods get the Messages API error shape too.
         return error_response(exc.status_code, str(exc.detail))
 
+    @app.exception_handler(RequestValidationError)
+    async def validation_error(_: Request, exc: RequestValidationError) -> JSONResponse:
+        problems = "; ".join(f"{'.'.join(map(str, e['loc']))}: {e['msg']}" for e in exc.errors())
+        return error_response(400, problems)
+
     @app.get("/health")
     async def health() -> dict[str, str]:
         return {"status": "ok", "upstream": settings.upstream_url}
@@ -244,5 +402,13 @@ def create_app(
     @app.post("/v1/messages")
     async def messages(request: Request) -> Response:
         return await gateway.messages(request)
+
+    @app.get("/stats", response_model=None)
+    async def stats(
+        request: Request, hours: float = Query(default=24.0, gt=0, le=24 * 365)
+    ) -> dict[str, Any] | JSONResponse:
+        if not gateway.stats_allowed(request):
+            return error_response(401, "GET /stats needs the admin token as a bearer token")
+        return gateway.log.stats(hours)
 
     return app

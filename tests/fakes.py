@@ -27,7 +27,7 @@ def message(
     *,
     input_tokens: int = 12,
     output_tokens: int = 5,
-    stop_reason: str = "end_turn",
+    stop_reason: str | None = "end_turn",
     **overrides: Any,
 ) -> dict[str, Any]:
     body: dict[str, Any] = {
@@ -53,10 +53,47 @@ def failure(status: int, error_type: str = "overloaded_error", **headers: str) -
     return httpx.Response(status, json=body, headers=headers)
 
 
-def sse(*events: dict[str, Any]) -> httpx.Response:
+def stream_events(
+    words: tuple[str, ...] = ("Paris", " is", " the", " capital."),
+    *,
+    input_tokens: int = 12,
+    output_tokens: int = 4,
+    cache_read_input_tokens: int = 0,
+) -> list[dict[str, Any]]:
+    """The event sequence the Messages API sends for a streamed text answer."""
+    start = message("", input_tokens=input_tokens, output_tokens=1, stop_reason=None)
+    start["content"] = []
+    start["usage"]["cache_read_input_tokens"] = cache_read_input_tokens
+    return [
+        {"type": "message_start", "message": start},
+        {"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}},
+        {"type": "ping"},
+        *(
+            {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": w}}
+            for w in words
+        ),
+        {"type": "content_block_stop", "index": 0},
+        {
+            "type": "message_delta",
+            "delta": {"stop_reason": "end_turn", "stop_sequence": None},
+            "usage": {"output_tokens": output_tokens},
+        },
+        {"type": "message_stop"},
+    ]
+
+
+def sse_bytes(events: list[dict[str, Any]], newline: str = "\n") -> bytes:
+    nl = newline
+    return "".join(f"event: {e['type']}{nl}data: {json.dumps(e)}{nl}{nl}" for e in events).encode()
+
+
+def sse(events: list[dict[str, Any]] | None = None) -> httpx.Response:
     """A 200 text/event-stream response made of the given events."""
-    text = "".join(f"event: {e['type']}\ndata: {json.dumps(e)}\n\n" for e in events)
-    return httpx.Response(200, content=text.encode(), headers={"content-type": "text/event-stream"})
+    return httpx.Response(
+        200,
+        content=sse_bytes(events or stream_events()),
+        headers={"content-type": "text/event-stream"},
+    )
 
 
 Step = httpx.Response | type[Exception] | Callable[[httpx.Request], httpx.Response]
