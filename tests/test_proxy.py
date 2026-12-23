@@ -32,7 +32,7 @@ async def test_forwards_the_request_and_relays_the_response(make_gateway: MakeGa
     sent = upstream.requests[0]
     assert sent.url == "http://upstream.test/v1/messages"
     assert sent.content == raw  # byte for byte, not re-serialised
-    assert sent.headers["x-api-key"] == "sk-upstream"
+    assert sent.headers["x-api-key"] == "sk-upstream"  # never the client's gateway key
     assert sent.headers["anthropic-version"] == API_VERSION
     assert sent.headers["anthropic-beta"] == "some-beta-2026-01-01"
     assert "billing-bot" not in sent.headers.get("user-agent", "")
@@ -152,7 +152,7 @@ def sdk_client(gw, **kwargs) -> anthropic.AsyncAnthropic:
 async def test_official_sdk_works_through_the_gateway(make_gateway: MakeGateway):
     upstream = ScriptedUpstream(ok(message("Paris", input_tokens=20, output_tokens=3)))
     gw = make_gateway(upstream.transport)
-    client = sdk_client(gw, api_key="unused-in-this-test")
+    client = sdk_client(gw, api_key=gw.secret)
 
     reply = await client.messages.create(
         model="claude-opus-5-5",
@@ -168,7 +168,7 @@ async def test_official_sdk_works_through_the_gateway(make_gateway: MakeGateway)
 async def test_sdk_does_not_stack_its_retries_on_the_gateways(make_gateway: MakeGateway):
     upstream = ScriptedUpstream(failure(529))
     gw = make_gateway(upstream.transport, max_retries=2)
-    client = sdk_client(gw, api_key="unused-in-this-test", max_retries=2)
+    client = sdk_client(gw, api_key=gw.secret, max_retries=2)
 
     with pytest.raises(anthropic.APIStatusError) as caught:
         await client.messages.create(

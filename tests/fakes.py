@@ -11,6 +11,7 @@ import httpx
 from fastapi import FastAPI
 
 from llmgateway.app import Gateway
+from llmgateway.keys import ApiKey
 
 API_VERSION = "2023-06-01"
 MODEL = "claude-opus-5-5"
@@ -92,10 +93,12 @@ class ScriptedUpstream:
 
 @dataclass
 class Harness:
-    """An in-process gateway and an httpx client wired to it."""
+    """An in-process gateway, a client key, and an httpx client that sends that key."""
 
     app: FastAPI
     client: httpx.AsyncClient
+    key: ApiKey
+    secret: str
 
     @property
     def gateway(self) -> Gateway:

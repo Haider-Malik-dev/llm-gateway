@@ -24,7 +24,13 @@ async def make_gateway(tmp_path: Path) -> AsyncIterator[MakeGateway]:
     """Build a gateway in-process whose upstream is the given httpx transport."""
     opened: list[Harness] = []
 
-    def make(transport: httpx.AsyncBaseTransport, **overrides: Any) -> Harness:
+    def make(
+        transport: httpx.AsyncBaseTransport,
+        *,
+        daily_input: int | None = None,
+        daily_output: int | None = None,
+        **overrides: Any,
+    ) -> Harness:
         values: dict[str, Any] = {
             "db_path": tmp_path / "gateway.sqlite3",
             "upstream_url": "http://upstream.test",
@@ -34,8 +40,15 @@ async def make_gateway(tmp_path: Path) -> AsyncIterator[MakeGateway]:
         }
         values.update(overrides)
         app = create_app(Settings(**values), transport=transport, rng=random.Random(0))
-        client = httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://gw")
-        harness = Harness(app, client)
+        key, secret = app.state.gateway.keys.create(
+            "test-client", daily_input_tokens=daily_input, daily_output_tokens=daily_output
+        )
+        client = httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app),
+            base_url="http://gw",
+            headers={"x-api-key": secret},
+        )
+        harness = Harness(app, client, key, secret)
         opened.append(harness)
         return harness
 

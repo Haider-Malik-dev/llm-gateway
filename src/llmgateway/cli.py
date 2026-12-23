@@ -1,0 +1,125 @@
+from __future__ import annotations
+
+import argparse
+import sys
+from datetime import UTC, datetime
+from pathlib import Path
+
+from dotenv import load_dotenv
+from pydantic import ValidationError
+
+from llmgateway.config import Settings
+from llmgateway.db import connect
+from llmgateway.keys import KeyStore
+
+
+def main(argv: list[str] | None = None) -> int:
+    load_dotenv()
+    args = build_parser().parse_args(argv)
+    try:
+        return args.handler(args)
+    except (ValidationError, ValueError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="llm-gateway", description="Caching, retrying proxy for the Anthropic Messages API."
+    )
+    commands = parser.add_subparsers(dest="command", required=True)
+
+    serve = commands.add_parser("serve", help="run the gateway (settings come from the env)")
+    serve.add_argument("--host", default="127.0.0.1")
+    serve.add_argument("--port", type=int, default=8000)
+    serve.add_argument("--workers", type=int, default=1)
+    serve.add_argument(
+        "--access-log", action="store_true", help="also print uvicorn's per-request log line"
+    )
+    serve.set_defaults(handler=cmd_serve)
+
+    keys = commands.add_parser("keys", help="issue, list and revoke client API keys")
+    keys.add_argument("--db", type=Path, help="database file (default: GATEWAY_DB)")
+    key_commands = keys.add_subparsers(dest="keys_command", required=True)
+
+    create = key_commands.add_parser("create", help="issue a key; the secret is shown once")
+    create.add_argument("name", help="who the key is for, e.g. billing-bot")
+    create.add_argument("--daily-input", type=int, metavar="TOKENS", help="input token budget")
+    create.add_argument("--daily-output", type=int, metavar="TOKENS", help="output token budget")
+    create.set_defaults(handler=cmd_keys_create)
+
+    listing = key_commands.add_parser("list", help="show keys, budgets and today's usage")
+    listing.set_defaults(handler=cmd_keys_list)
+
+    revoke = key_commands.add_parser("revoke", help="stop accepting a key")
+    revoke.add_argument("key_id")
+    revoke.set_defaults(handler=cmd_keys_revoke)
+    return parser
+
+
+def cmd_serve(args: argparse.Namespace) -> int:
+    import uvicorn
+
+    Settings.from_env()  # fail here with a readable message, not inside a worker
+    uvicorn.run(
+        "llmgateway.app:create_app",
+        factory=True,
+        host=args.host,
+        port=args.port,
+        workers=args.workers,
+        access_log=args.access_log,
+    )
+    return 0
+
+
+def _key_store(args: argparse.Namespace) -> KeyStore:
+    return KeyStore(connect(args.db or Settings.from_env().db_path))
+
+
+def _budget(value: int | None) -> str:
+    return "unlimited" if value is None else f"{value:,}"
+
+
+def cmd_keys_create(args: argparse.Namespace) -> int:
+    store = _key_store(args)
+    key, secret = store.create(
+        args.name, daily_input_tokens=args.daily_input, daily_output_tokens=args.daily_output
+    )
+    # The secret alone goes to stdout so `KEY=$(llm-gateway keys create app)` works.
+    print(
+        f"Created {key.id} ({key.name}): daily input {_budget(key.daily_input_tokens)}, "
+        f"daily output {_budget(key.daily_output_tokens)}. The secret is shown only once.",
+        file=sys.stderr,
+    )
+    print(secret)
+    return 0
+
+
+def cmd_keys_list(args: argparse.Namespace) -> int:
+    store = _key_store(args)
+    keys = store.list()
+    if not keys:
+        print("No keys yet. Create one with: llm-gateway keys create NAME")
+        return 0
+    print(
+        f"{'id':<13} {'name':<20} {'input today / budget':<28} {'output today / budget':<28} status"
+    )
+    for key in keys:
+        used_in, used_out = store.usage_today(key.id)
+        status = "active"
+        if key.revoked_at is not None:
+            status = "revoked " + datetime.fromtimestamp(key.revoked_at, UTC).strftime("%Y-%m-%d")
+        print(
+            f"{key.id:<13} {key.name:<20} "
+            f"{f'{used_in:,} / {_budget(key.daily_input_tokens)}':<28} "
+            f"{f'{used_out:,} / {_budget(key.daily_output_tokens)}':<28} {status}"
+        )
+    return 0
+
+
+def cmd_keys_revoke(args: argparse.Namespace) -> int:
+    if _key_store(args).revoke(args.key_id):
+        print(f"Revoked {args.key_id}.")
+        return 0
+    print(f"error: no active key with id {args.key_id}", file=sys.stderr)
+    return 1

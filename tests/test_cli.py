@@ -1,0 +1,55 @@
+from pathlib import Path
+
+import pytest
+
+from llmgateway.cli import main
+from llmgateway.db import connect
+from llmgateway.keys import KeyStore
+
+
+def test_keys_create_list_revoke(tmp_path: Path, capsys: pytest.CaptureFixture[str]):
+    db = str(tmp_path / "gw.sqlite3")
+
+    assert main(["keys", "--db", db, "create", "billing-bot", "--daily-output", "200000"]) == 0
+    created = capsys.readouterr()
+    secret = created.out.strip()
+    assert secret.startswith("gw-")
+    assert "daily input unlimited, daily output 200,000" in created.err
+
+    store = KeyStore(connect(db))
+    key = store.authenticate(secret)
+    assert key is not None and key.daily_output_tokens == 200_000
+    store.add_usage(key.id, 1234, 567)
+
+    assert main(["keys", "--db", db, "list"]) == 0
+    listing = capsys.readouterr().out
+    assert "billing-bot" in listing and "1,234 / unlimited" in listing
+    assert "567 / 200,000" in listing and "active" in listing
+
+    assert main(["keys", "--db", db, "revoke", key.id]) == 0
+    assert store.authenticate(secret) is None
+    assert main(["keys", "--db", db, "revoke", key.id]) == 1
+
+
+def test_keys_use_gateway_db_from_the_environment(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+):
+    db = tmp_path / "from-env.sqlite3"
+    monkeypatch.setenv("GATEWAY_DB", str(db))
+
+    assert main(["keys", "create", "app"]) == 0
+    assert KeyStore(connect(db)).list()[0].name == "app"
+
+
+def test_negative_budget_is_a_usage_error(tmp_path: Path, capsys: pytest.CaptureFixture[str]):
+    code = main(
+        ["keys", "--db", str(tmp_path / "gw.sqlite3"), "create", "x", "--daily-input", "-5"]
+    )
+    assert code == 2
+    assert "daily budgets must be >= 0" in capsys.readouterr().err
+
+
+def test_bad_settings_are_reported(monkeypatch: pytest.MonkeyPatch, capsys):
+    monkeypatch.setenv("GATEWAY_CACHE_TTL", "-1")
+    assert main(["serve"]) == 2
+    assert "cache_ttl_s" in capsys.readouterr().err
