@@ -5,10 +5,9 @@ import sys
 from datetime import UTC, datetime
 from pathlib import Path
 
-from dotenv import load_dotenv
 from pydantic import ValidationError
 
-from llmgateway.config import Settings
+from llmgateway.config import Settings, load_env_file
 from llmgateway.db import connect
 from llmgateway.fake_upstream import FakeConfig, create_fake_upstream
 from llmgateway.keys import KeyStore
@@ -17,7 +16,7 @@ LOG_LEVELS = ["critical", "error", "warning", "info", "debug"]
 
 
 def main(argv: list[str] | None = None) -> int:
-    load_dotenv()
+    load_env_file()
     args = build_parser().parse_args(argv)
     try:
         return args.handler(args)

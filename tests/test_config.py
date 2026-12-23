@@ -18,7 +18,7 @@ def test_defaults():
 
 def test_env_overrides(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setenv("GATEWAY_UPSTREAM_URL", "http://localhost:9000/")
-    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-test")
+    monkeypatch.setenv("GATEWAY_UPSTREAM_API_KEY", "sk-test")
     monkeypatch.setenv("GATEWAY_CACHE_TTL", "0")
     monkeypatch.setenv("GATEWAY_CACHE_SHARED", "true")
     monkeypatch.setenv("GATEWAY_MAX_RETRIES", "0")
@@ -35,6 +35,18 @@ def test_env_overrides(monkeypatch: pytest.MonkeyPatch):
     assert settings.retry_total_timeout_s == 2.5
     assert settings.prices["claude-opus-5"] == (5.0, 25.0)
     assert settings.prices["claude-opus-5-5"] == DEFAULT_PRICES["claude-opus-5-5"]
+
+
+def test_sdk_client_variables_are_ignored(monkeypatch: pytest.MonkeyPatch):
+    # The variables an SDK client reads must never become the gateway's upstream or its key.
+    monkeypatch.setenv("ANTHROPIC_BASE_URL", "http://localhost:8000")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "gw-client-key")
+    monkeypatch.setenv("ANTHROPIC_AUTH_TOKEN", "client-token")
+
+    settings = Settings.from_env()
+
+    assert settings.upstream_url == "https://api.anthropic.com"
+    assert settings.upstream_api_key is None
 
 
 def test_empty_env_value_means_default(monkeypatch: pytest.MonkeyPatch):

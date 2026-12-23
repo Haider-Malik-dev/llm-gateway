@@ -41,6 +41,19 @@ def test_keys_use_gateway_db_from_the_environment(
     assert KeyStore(connect(db)).list()[0].name == "app"
 
 
+def test_dotenv_is_read_from_the_working_directory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+):
+    (tmp_path / ".env").write_text("GATEWAY_DB=from-dotenv.sqlite3\n", encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+    # load_dotenv writes to os.environ; registering the name makes monkeypatch remove it again.
+    monkeypatch.setenv("GATEWAY_DB", "")
+    monkeypatch.delenv("GATEWAY_DB")
+
+    assert main(["keys", "create", "app"]) == 0
+    assert KeyStore(connect(tmp_path / "from-dotenv.sqlite3")).list()[0].name == "app"
+
+
 def test_negative_budget_is_a_usage_error(tmp_path: Path, capsys: pytest.CaptureFixture[str]):
     code = main(
         ["keys", "--db", str(tmp_path / "gw.sqlite3"), "create", "x", "--daily-input", "-5"]

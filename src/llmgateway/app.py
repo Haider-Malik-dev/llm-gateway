@@ -12,7 +12,6 @@ from typing import Any
 
 import anyio
 import httpx
-from dotenv import load_dotenv
 from fastapi import FastAPI, Query, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, Response, StreamingResponse
@@ -20,7 +19,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from llmgateway import __version__
 from llmgateway.cache import ResponseCache, cache_key, response_is_cacheable, skip_reason
-from llmgateway.config import Settings
+from llmgateway.config import Settings, load_env_file
 from llmgateway.db import connect
 from llmgateway.errors import error_body, error_response
 from llmgateway.keys import ApiKey, KeyStore, OverBudget
@@ -373,7 +372,7 @@ def create_app(
 ) -> FastAPI:
     """Build the gateway app. `transport` replaces the network, for tests and benchmarks."""
     if settings is None:
-        load_dotenv()
+        load_env_file()
         settings = Settings.from_env()
     gateway = Gateway(settings, transport=transport, rng=rng)
 

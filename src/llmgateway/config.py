@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 
+from dotenv import find_dotenv, load_dotenv
 from pydantic import BaseModel, Field, field_validator
 
 DEFAULT_MODEL = "claude-opus-5-5"
@@ -18,11 +19,13 @@ DEFAULT_PRICES: dict[str, tuple[float, float]] = {
     "claude-haiku-5-5": (0.10, 0.50),
 }
 
-# Settings field -> environment variable. ANTHROPIC_API_KEY is the key the gateway itself
-# uses upstream; clients never see it.
+# Settings field -> environment variable. Deliberately no ANTHROPIC_* names: those configure
+# SDK clients (ANTHROPIC_BASE_URL, ANTHROPIC_API_KEY), and a shell or .env set up for a client
+# must not redirect the gateway or lend it a key. GATEWAY_UPSTREAM_API_KEY is the real key the
+# gateway sends upstream; clients never see it.
 ENV_NAMES = {
     "upstream_url": "GATEWAY_UPSTREAM_URL",
-    "upstream_api_key": "ANTHROPIC_API_KEY",
+    "upstream_api_key": "GATEWAY_UPSTREAM_API_KEY",
     "upstream_timeout_s": "GATEWAY_UPSTREAM_TIMEOUT",
     "db_path": "GATEWAY_DB",
     "cache_ttl_s": "GATEWAY_CACHE_TTL",
@@ -68,6 +71,16 @@ class Settings(BaseModel):
         if raw_prices:
             values["prices"] = {**DEFAULT_PRICES, **parse_prices(raw_prices)}
         return cls.model_validate(values)
+
+
+def load_env_file() -> None:
+    """Load .env from the working directory or the nearest parent that has one.
+
+    Plain load_dotenv() searches upwards from the calling module's file, which for an
+    installed package is site-packages, not the directory the command was run in. Variables
+    already set in the environment win.
+    """
+    load_dotenv(find_dotenv(usecwd=True))
 
 
 def parse_prices(raw: str) -> dict[str, tuple[float, float]]:

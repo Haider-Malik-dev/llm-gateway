@@ -81,9 +81,14 @@ def free_port() -> int:
 def process(name: str, args: list[str], env: dict[str, str], cwd: Path) -> Iterator[str]:
     """Run `python -m llmgateway ARGS --port P` and wait until /health answers."""
     port = free_port()
-    full_env = {**os.environ, **env}
-    for unwanted in ("ANTHROPIC_API_KEY", "GATEWAY_ADMIN_TOKEN"):
-        full_env.pop(unwanted, None)
+    # Only what this script sets: no ANTHROPIC_* or GATEWAY_* settings from the shell, so the
+    # gateway's upstream is always the fake one and no real key is ever sent anywhere.
+    inherited = {
+        name: value
+        for name, value in os.environ.items()
+        if not name.upper().startswith(("ANTHROPIC_", "GATEWAY_"))
+    }
+    full_env = {**inherited, **env}
     proc = subprocess.Popen(
         [sys.executable, "-m", "llmgateway", *args, "--port", str(port)],
         env=full_env,
