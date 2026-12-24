@@ -7,6 +7,13 @@ from collections.abc import Mapping
 from dataclasses import dataclass, fields
 from typing import Any
 
+from llmgateway.config import (
+    CACHE_READ_MULTIPLIERS,
+    CACHE_WRITE_1H_MULTIPLIER,
+    CACHE_WRITE_5M_MULTIPLIER,
+    DEFAULT_CACHE_READ_MULTIPLIER,
+)
+
 
 @dataclass
 class Usage:
@@ -14,6 +21,8 @@ class Usage:
     output_tokens: int = 0
     cache_creation_input_tokens: int = 0
     cache_read_input_tokens: int = 0
+    # The part of cache_creation_input_tokens written with a one-hour lifetime.
+    cache_creation_1h_input_tokens: int = 0
 
     @property
     def total_input_tokens(self) -> int:
@@ -24,8 +33,11 @@ class Usage:
         """Take the counts present in a `usage` object; missing or null fields are kept."""
         if not isinstance(data, Mapping):
             return
+        counts = dict(data)
+        if isinstance(breakdown := data.get("cache_creation"), Mapping):
+            counts["cache_creation_1h_input_tokens"] = breakdown.get("ephemeral_1h_input_tokens")
         for field in fields(self):
-            value = data.get(field.name)
+            value = counts.get(field.name)
             if isinstance(value, int) and not isinstance(value, bool):
                 setattr(self, field.name, value)
 
@@ -37,11 +49,6 @@ class Usage:
         return usage
 
 
-# Prompt caching multipliers on the input price (5-minute cache writes, cache reads).
-CACHE_WRITE_MULTIPLIER = 1.25
-CACHE_READ_MULTIPLIER = 0.1
-
-
 def estimate_cost(
     prices: Mapping[str, tuple[float, float]], model: str | None, usage: Usage
 ) -> float | None:
@@ -49,13 +56,17 @@ def estimate_cost(
     if model is None or model not in prices:
         return None
     input_price, output_price = prices[model]
-    total = (
-        usage.input_tokens * input_price
-        + usage.cache_creation_input_tokens * input_price * CACHE_WRITE_MULTIPLIER
-        + usage.cache_read_input_tokens * input_price * CACHE_READ_MULTIPLIER
-        + usage.output_tokens * output_price
+    written_1h = usage.cache_creation_1h_input_tokens
+    written_5m = usage.cache_creation_input_tokens - written_1h
+    # Everything on the input side, in units of one uncached input token.
+    input_units = (
+        usage.input_tokens
+        + written_5m * CACHE_WRITE_5M_MULTIPLIER
+        + written_1h * CACHE_WRITE_1H_MULTIPLIER
+        + usage.cache_read_input_tokens
+        * CACHE_READ_MULTIPLIERS.get(model, DEFAULT_CACHE_READ_MULTIPLIER)
     )
-    return total / 1_000_000
+    return (input_units * input_price + usage.output_tokens * output_price) / 1_000_000
 
 
 class SSEUsageTracker:

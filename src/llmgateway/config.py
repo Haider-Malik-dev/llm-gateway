@@ -10,13 +10,30 @@ from pydantic import BaseModel, Field, field_validator
 DEFAULT_MODEL = "claude-opus-5-5"
 DEFAULT_UPSTREAM_URL = "https://api.anthropic.com"
 
-# USD per 1M tokens as (input, output), list prices. Cache writes are charged at 1.25x the
-# input price and cache reads at 0.1x (see usage.estimate_cost). This is the one place to
-# update when prices change; GATEWAY_PRICES can add or override models without a release.
+# List prices from https://platform.claude.com/docs/en/about-claude/pricing. This is the one
+# place to update when they change; GATEWAY_PRICES can add or override models without a release.
+
+# USD per 1M tokens as (input, output).
 DEFAULT_PRICES: dict[str, tuple[float, float]] = {
     "claude-opus-5-5": (4.00, 20.00),
     "claude-sonnet-5-5": (2.00, 10.00),
     "claude-haiku-5-5": (0.10, 0.50),
+}
+
+# Prompt caching prices, as multiples of the input price. Writes depend on how long the entry
+# lives, reads on the model: those missing from CACHE_READ_MULTIPLIERS pay the default.
+CACHE_WRITE_5M_MULTIPLIER = 1.25
+CACHE_WRITE_1H_MULTIPLIER = 2.0
+DEFAULT_CACHE_READ_MULTIPLIER = 0.1
+CACHE_READ_MULTIPLIERS: dict[str, float] = {
+    "claude-fable-5-2": 0.025,
+    "claude-mythos-5-2": 0.025,
+    "claude-fable-5-1": 0.025,
+    "claude-mythos-5-1": 0.025,
+    "claude-opus-5-6": 0.05,
+    "claude-opus-5-5": 0.05,
+    "claude-sonnet-5-6": 0.05,
+    "claude-sonnet-5-5": 0.05,
 }
 
 # Settings field -> environment variable. Deliberately no ANTHROPIC_* names: those configure

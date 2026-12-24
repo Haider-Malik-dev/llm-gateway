@@ -190,6 +190,28 @@ async def test_input_budget_counts_cached_prompt_tokens(make_gateway: MakeGatewa
     assert blocked.json()["error"]["budget"]["kind"] == "input"
 
 
+async def test_logged_cost_uses_the_prompt_cache_prices(make_gateway: MakeGateway):
+    body = message(
+        usage={
+            "input_tokens": 1_000,
+            "cache_creation_input_tokens": 2_000,
+            "cache_creation": {
+                "ephemeral_5m_input_tokens": 0,
+                "ephemeral_1h_input_tokens": 2_000,
+            },
+            "cache_read_input_tokens": 100_000,
+            "output_tokens": 500,
+        }
+    )
+    gw = make_gateway(ScriptedUpstream(ok(body)).transport)
+
+    assert (await gw.post(REQUEST)).status_code == 200
+
+    # Opus 5.5 per 1M: $4 input, $8 one-hour write, $0.20 cache read, $20 output.
+    expected = (1_000 * 4 + 2_000 * 8 + 100_000 * 0.20 + 500 * 20) / 1_000_000
+    assert gw.gateway.log.recent(1)[0].cost_usd == pytest.approx(expected)
+
+
 async def test_cache_hits_do_not_spend_budget(make_gateway: MakeGateway):
     gw = make_gateway(ScriptedUpstream(ok(message(output_tokens=8))).transport, daily_output=10)
 
