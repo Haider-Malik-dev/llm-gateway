@@ -83,7 +83,7 @@ class Gateway:
         body = _parse_body(raw)
         if isinstance(body, Response):
             return self._finish(call, body, error="invalid_request_error")
-        call.model = body["model"] if isinstance(body.get("model"), str) else None
+        call.model = _storable(body["model"]) if isinstance(body.get("model"), str) else None
         call.stream = body.get("stream") is True
         over = self.keys.check_budget(key)
         if over is not None:
@@ -342,11 +342,16 @@ def _betas(request: Request) -> str:
 def _parse_body(raw: bytes) -> dict[str, Any] | Response:
     try:
         body = json.loads(raw)
-    except (UnicodeDecodeError, json.JSONDecodeError):
+    except (ValueError, RecursionError):  # also a number or nesting beyond Python's limits
         return error_response(400, "request body is not valid JSON")
     if not isinstance(body, dict):
         return error_response(400, "request body must be a JSON object")
     return body
+
+
+def _storable(text: str) -> str:
+    """Text SQLite accepts. JSON may carry half of an emoji (\\ud83d), which has no UTF-8 form."""
+    return text.encode("utf-8", "replace").decode("utf-8")
 
 
 def _json_object(raw: bytes) -> dict[str, Any] | None:

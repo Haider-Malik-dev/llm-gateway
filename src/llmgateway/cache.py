@@ -59,7 +59,8 @@ def skip_reason(body: Mapping[str, Any], headers: Mapping[str, str]) -> str | No
         return "temperature"
     if body.get("top_p") is not None or body.get("top_k") is not None:
         return "sampling"
-    for tool in body.get("tools") or []:
+    tools = body.get("tools")
+    for tool in tools if isinstance(tools, list) else []:
         if isinstance(tool, dict) and str(tool.get("type", "")).startswith(SERVER_TOOL_PREFIXES):
             return "server_tool"
     if body.get("mcp_servers") or body.get("container"):
@@ -122,7 +123,8 @@ def cache_key(
         "body": normalise(body),
     }
     encoded = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
-    return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+    # surrogatepass: a client that cut a string inside an emoji sends half of it, as \ud83d.
+    return hashlib.sha256(encoded.encode("utf-8", "surrogatepass")).hexdigest()
 
 
 def response_is_cacheable(message: Mapping[str, Any]) -> bool:

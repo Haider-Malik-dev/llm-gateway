@@ -139,7 +139,17 @@ async def test_read_timeout_becomes_504_without_retry(make_gateway: MakeGateway)
     assert len(upstream.requests) == 1
 
 
-@pytest.mark.parametrize("raw", [b"{not json", b"[1, 2]", b"\xff\xfe"])
+@pytest.mark.parametrize(
+    "raw",
+    [
+        b"{not json",
+        b"[1, 2]",
+        b"\xff\xfe",
+        b'{"model": "m", "max_tokens": ' + b"9" * 5_000 + b"}",
+        b'{"model": "m", "messages": ' + b"[" * 200_000 + b"]" * 200_000 + b"}",
+    ],
+    ids=["not json", "not an object", "not text", "endless number", "endless nesting"],
+)
 async def test_bad_bodies_are_rejected_locally(make_gateway: MakeGateway, raw: bytes):
     upstream = ScriptedUpstream(ok())
     gw = make_gateway(upstream.transport)
@@ -149,6 +159,28 @@ async def test_bad_bodies_are_rejected_locally(make_gateway: MakeGateway, raw: b
     assert response.status_code == 400
     assert response.json()["error"]["type"] == "invalid_request_error"
     assert upstream.requests == []
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        {"messages": [{"role": "user", "content": "Thanks \ud83d"}]},  # cut inside an emoji
+        {"model": "claude-\ud83d"},
+        {"tools": 5},
+    ],
+    ids=["half an emoji", "half an emoji in the model", "tools is not a list"],
+)
+async def test_odd_requests_are_left_to_the_api(make_gateway: MakeGateway, extra: dict):
+    upstream = ScriptedUpstream(failure(400, "invalid_request_error"))
+    gw = make_gateway(upstream.transport)
+    raw = json.dumps({**REQUEST, **extra}).encode()
+
+    response = await gw.client.post("/v1/messages", content=raw)
+
+    assert response.status_code == 400
+    assert response.json()["error"]["message"] == "HTTP 400"  # the upstream's own answer
+    assert upstream.requests[0].content == raw
+    assert gw.gateway.log.recent(1)[0].error == "invalid_request_error"
 
 
 async def test_unknown_paths_use_the_api_error_shape(make_gateway: MakeGateway):
