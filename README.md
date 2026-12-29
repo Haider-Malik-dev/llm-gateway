@@ -420,7 +420,8 @@ the case worth caching (fixtures, scheduled reports, retried jobs). It is not fi
 answer should differ, so these bypass the cache: `stream: true`; a client opt-out
 (`x-gateway-cache: bypass`, or `cache-control: no-cache` / `no-store`); `temperature` other
 than 0; `top_p` or `top_k`; server tools (web search, web fetch, code execution, MCP toolsets);
-`mcp_servers` or `container`. Only complete answers are stored (`stop_reason` of `end_turn`,
+`mcp_servers` or `container`; an image or document given as a URL, because what the URL serves can
+change. Only complete answers are stored (`stop_reason` of `end_turn`,
 `stop_sequence` or `tool_use`), so a refusal or a `max_tokens` cut-off is not served back for
 an hour.
 

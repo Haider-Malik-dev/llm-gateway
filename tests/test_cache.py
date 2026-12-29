@@ -31,12 +31,17 @@ def key_for(body, **overrides):
     return cache_key(body, **params)
 
 
+CHART = {"type": "image", "source": {"type": "url", "url": "https://dash.example/today.png"}}
+
+
 def test_plain_request_is_cacheable():
     assert skip_reason(BODY, {}) is None
     assert skip_reason({**BODY, "temperature": 0}, {}) is None
     assert skip_reason({**BODY, "stream": False}, {}) is None
     client_tool = {"name": "lookup", "input_schema": {"type": "object"}}
     assert skip_reason({**BODY, "tools": [client_tool]}, {}) is None
+    inline = {"type": "image", "source": {"type": "base64", "data": "aGk="}}
+    assert skip_reason({**BODY, "messages": [{"role": "user", "content": [inline]}]}, {}) is None
 
 
 @pytest.mark.parametrize(
@@ -57,6 +62,16 @@ def test_plain_request_is_cacheable():
         ),
         ({"mcp_servers": [{"type": "url", "url": "https://x", "name": "x"}]}, {}, "external_state"),
         ({"container": "container_123"}, {}, "external_state"),
+        ({"messages": [{"role": "user", "content": [CHART]}]}, {}, "url_source"),
+        (
+            {
+                "messages": [
+                    {"role": "user", "content": [{"type": "tool_result", "content": [CHART]}]}
+                ]
+            },
+            {},
+            "url_source",
+        ),
     ],
 )
 def test_unsafe_requests_are_not_cached(extra, headers, reason):

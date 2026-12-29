@@ -64,7 +64,24 @@ def skip_reason(body: Mapping[str, Any], headers: Mapping[str, str]) -> str | No
             return "server_tool"
     if body.get("mcp_servers") or body.get("container"):
         return "external_state"
+    if _has_url_source(body.get("messages")):
+        return "url_source"
     return None
+
+
+def _has_url_source(messages: Any) -> bool:
+    """Whether an image or document is given as a URL, which can serve something new each time."""
+    pending = [messages]
+    while pending:
+        item = pending.pop()
+        if isinstance(item, list):
+            pending += item
+        elif isinstance(item, dict):
+            source = item.get("source")
+            if isinstance(source, dict) and source.get("type") == "url":
+                return True
+            pending.append(item.get("content"))  # a message's blocks, or a tool result's
+    return False
 
 
 def normalise(body: Mapping[str, Any]) -> dict[str, Any]:

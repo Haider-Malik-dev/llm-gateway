@@ -104,6 +104,19 @@ async def test_unsafe_requests_bypass_the_cache(make_gateway: MakeGateway, body,
     assert len(upstream.requests) == 2
 
 
+async def test_a_document_behind_a_url_is_read_again(make_gateway: MakeGateway):
+    upstream = ScriptedUpstream(ok(message("Monday's figures")), ok(message("Tuesday's figures")))
+    gw = make_gateway(upstream.transport)
+    report = {"type": "document", "source": {"type": "url", "url": "https://dash.example/r.pdf"}}
+    body = {**REQUEST, "messages": [{"role": "user", "content": [report]}]}
+
+    await gw.post(body)
+    response = await gw.post(body)
+
+    assert response.headers["x-gateway-cache"] == "bypass"
+    assert response.json()["content"][0]["text"] == "Tuesday's figures"
+
+
 async def test_temperature_zero_is_cached(make_gateway: MakeGateway):
     upstream = ScriptedUpstream()
     gw = make_gateway(upstream.transport)
