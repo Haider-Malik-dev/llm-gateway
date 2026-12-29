@@ -180,3 +180,25 @@ async def test_sdk_does_not_stack_its_retries_on_the_gateways(make_gateway: Make
     assert caught.value.status_code == 529
     # 1 + 2 gateway retries; without x-should-retry: false the SDK would make it 9.
     assert len(upstream.requests) == 3
+
+
+async def test_sdk_does_not_resend_a_request_that_timed_out(make_gateway: MakeGateway):
+    upstream = ScriptedUpstream(httpx.ReadTimeout)
+    gw = make_gateway(upstream.transport)
+    client = sdk_client(gw, api_key=gw.secret, max_retries=2)
+
+    with pytest.raises(anthropic.APIStatusError) as caught:
+        await client.messages.create(**REQUEST)
+
+    assert caught.value.status_code == 504
+    # The upstream may have generated, and billed, the answer that never arrived.
+    assert len(upstream.requests) == 1
+
+
+async def test_with_retries_off_the_client_decides_about_timeouts(make_gateway: MakeGateway):
+    gw = make_gateway(ScriptedUpstream(httpx.ReadTimeout).transport, max_retries=0)
+
+    response = await gw.post(REQUEST)
+
+    assert response.status_code == 504
+    assert "x-should-retry" not in response.headers

@@ -298,8 +298,10 @@ class Gateway:
             "x-gateway-retries": str(result.retries),
             "x-gateway-upstream-ms": f"{result.upstream_ms:.1f}",
         }
-        if result.gave_up and self.policy.max_retries > 0:
-            # The gateway already retried; stop the SDK from multiplying attempts on top.
+        # The gateway already retried, or didn't because the upstream may still be generating
+        # the answer. Either way, stop the SDK from sending the request again on top.
+        final = result.gave_up or isinstance(result.error, httpx.ReadTimeout)
+        if final and self.policy.max_retries > 0:
             headers["x-should-retry"] = "false"
         return headers
 

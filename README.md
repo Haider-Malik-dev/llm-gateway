@@ -448,7 +448,8 @@ over the window.
 **Do not stack retries.** The SDK retries 429 and 5xx on its own. After the gateway has
 retried and given up, it adds `x-should-retry: false`, which the SDK honours, so one call does
 not turn into (1 + SDK retries) x (1 + gateway retries) attempts.
-`test_sdk_does_not_stack_its_retries_on_the_gateways` checks this. With
+`test_sdk_does_not_stack_its_retries_on_the_gateways` checks this. The 504 for a read timeout
+carries the header too, so the SDK does not send again what the gateway chose not to. With
 `GATEWAY_MAX_RETRIES=0` the upstream's headers pass through unchanged and the SDK's own
 retries work as before.
 
