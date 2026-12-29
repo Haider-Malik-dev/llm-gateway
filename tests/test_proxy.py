@@ -38,6 +38,26 @@ async def test_forwards_the_request_and_relays_the_response(make_gateway: MakeGa
     assert "billing-bot" not in sent.headers.get("user-agent", "")
 
 
+async def test_every_anthropic_beta_header_counts(make_gateway: MakeGateway):
+    upstream = ScriptedUpstream()
+    gw = make_gateway(upstream.transport)
+
+    async def post(*betas: str) -> httpx.Response:
+        headers = [("anthropic-version", API_VERSION), *(("anthropic-beta", b) for b in betas)]
+        return await gw.client.post("/v1/messages", json=REQUEST, headers=headers)
+
+    await post("first-2026-01-01", "second-2026-01-01")
+    other = await post("first-2026-01-01", "third-2026-01-01")
+    as_list = await post("second-2026-01-01, first-2026-01-01")
+
+    assert [r.headers["anthropic-beta"] for r in upstream.requests] == [
+        "first-2026-01-01,second-2026-01-01",
+        "first-2026-01-01,third-2026-01-01",
+    ]
+    assert other.headers["x-gateway-cache"] == "miss"
+    assert as_list.headers["x-gateway-cache"] == "hit"
+
+
 async def test_retries_overloaded_then_succeeds(make_gateway: MakeGateway):
     upstream = ScriptedUpstream(failure(529), failure(500, "api_error"), ok())
     gw = make_gateway(upstream.transport)

@@ -27,9 +27,6 @@ from llmgateway.requestlog import LogEntry, RequestLog
 from llmgateway.retry import RetryPolicy, UpstreamResult, send_with_retries
 from llmgateway.usage import SSEUsageTracker, Usage, estimate_cost
 
-# Client headers that change what the API does. Everything else, including the client's
-# own credentials, stays at the gateway.
-FORWARD_REQUEST_HEADERS = ("anthropic-version", "anthropic-beta")
 FORWARD_RESPONSE_HEADERS = ("request-id", "retry-after", "retry-after-ms", "x-should-retry")
 
 
@@ -279,15 +276,17 @@ class Gateway:
             scope="shared" if self.settings.cache_shared else key.id,
             upstream_url=self.settings.upstream_url,
             anthropic_version=request.headers.get("anthropic-version"),
-            anthropic_beta=request.headers.get("anthropic-beta"),
+            anthropic_beta=_betas(request),
         )
 
     def _upstream_request(self, request: Request, raw: bytes) -> httpx.Request:
         headers = {"content-type": "application/json"}
-        for name in FORWARD_REQUEST_HEADERS:
-            value = request.headers.get(name)
-            if value:
-                headers[name] = value
+        # The client headers that change what the API does. Everything else, including the
+        # client's own credentials, stays at the gateway.
+        if version := request.headers.get("anthropic-version"):
+            headers["anthropic-version"] = version
+        if betas := _betas(request):
+            headers["anthropic-beta"] = betas
         if self.settings.upstream_api_key:
             headers["x-api-key"] = self.settings.upstream_api_key
         # The original bytes go upstream untouched; parsing was only for the gateway's checks.
@@ -333,6 +332,11 @@ class Gateway:
         scheme, _, given = request.headers.get("authorization", "").partition(" ")
         given = given.strip() if scheme.lower() == "bearer" else request.headers.get("x-api-key")
         return bool(given) and secrets.compare_digest(given.encode(), token.encode())
+
+
+def _betas(request: Request) -> str:
+    """Every beta the client asked for. The API takes one list or one header per beta."""
+    return ",".join(filter(None, request.headers.getlist("anthropic-beta")))
 
 
 def _parse_body(raw: bytes) -> dict[str, Any] | Response:
