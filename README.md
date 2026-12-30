@@ -11,7 +11,7 @@ same test fixture) get paid for again and again. `llm-gateway` sits between thos
 `api.anthropic.com` and handles it in one place. Apps keep using the official SDK; they change
 `base_url` and use a key the gateway issued instead of the real Anthropic key.
 
-It is deliberately small: one FastAPI app, one SQLite file, under 1,700 lines of Python in
+It is deliberately small: one FastAPI app, one SQLite file, under 1,900 lines of Python in
 `src/`. It proxies `POST /v1/messages` with the same request and response shapes, including
 streaming. It ships a fake upstream with failure injection, so the tests and the benchmark
 below run without an API key.
@@ -61,7 +61,7 @@ flowchart LR
 | `requestlog.py` | The request log table and the `/stats` summary |
 | `config.py` | Settings from environment variables, and the price table |
 | `fake_upstream.py` | The fake Messages API used by tests and the benchmark |
-| `cli.py` | `serve`, `fake-upstream` and `keys create / list / revoke` |
+| `cli.py` | `serve`, `fake-upstream` and `keys create / set-budget / list / revoke` |
 | `scripts/bench.py` | The load generator used for the numbers in "Benchmark" |
 
 One `POST /v1/messages` goes through these steps:
@@ -238,8 +238,15 @@ $ llm-gateway keys list
 id            name                 input today / budget         output today / budget        status
 key_6a84dd65  billing-bot          66 / unlimited               64 / 200,000                 active
 
+$ llm-gateway keys set-budget key_6a84dd65 --daily-output 300000
+key_6a84dd65 (billing-bot): daily input unlimited, daily output 300,000.
+
 $ llm-gateway keys revoke key_6a84dd65
 ```
+
+`set-budget` changes only the budgets it is given (`unlimited` removes one). The app keeps its
+key and the running gateway uses the new budget from the next request, so a client that ran out
+at noon can go on without a redeploy.
 
 The `keys` commands work on the database file directly (`--db`, or `GATEWAY_DB`), so they need
 to run where that file is. A revoked key is rejected on its next request.

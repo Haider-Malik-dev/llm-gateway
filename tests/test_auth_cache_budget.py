@@ -185,6 +185,17 @@ async def test_output_budget_returns_429_once_used_up(make_gateway: MakeGateway)
     assert len(upstream.requests) == 2
 
 
+async def test_a_raised_budget_applies_to_the_next_request(make_gateway: MakeGateway):
+    gw = make_gateway(ScriptedUpstream(ok(message(output_tokens=10))).transport, daily_output=10)
+    assert (await gw.post(prompt("one"))).status_code == 200
+    assert (await gw.post(prompt("two"))).status_code == 429
+
+    gw.gateway.keys.set_budgets(gw.key.id, daily_input_tokens=None, daily_output_tokens=20)
+
+    assert (await gw.post(prompt("two"))).status_code == 200  # same key, same day
+    assert (await gw.post(prompt("three"))).status_code == 429
+
+
 async def test_input_budget_counts_cached_prompt_tokens(make_gateway: MakeGateway):
     body = message(
         usage={

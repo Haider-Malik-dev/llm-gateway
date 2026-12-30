@@ -31,6 +31,28 @@ def test_keys_create_list_revoke(tmp_path: Path, capsys: pytest.CaptureFixture[s
     assert main(["keys", "--db", db, "revoke", key.id]) == 1
 
 
+def test_keys_set_budget(tmp_path: Path, capsys: pytest.CaptureFixture[str]):
+    db = str(tmp_path / "gw.sqlite3")
+    store = KeyStore(connect(db))
+    key, secret = store.create("billing-bot", daily_input_tokens=1000, daily_output_tokens=500)
+
+    def set_budget(*args: str) -> int:
+        return main(["keys", "--db", db, "set-budget", *args])
+
+    assert set_budget(key.id, "--daily-output", "800") == 0
+    assert "(billing-bot): daily input 1,000, daily output 800." in capsys.readouterr().out
+    assert set_budget(key.id, "--daily-input", "unlimited") == 0
+    changed = store.authenticate(secret)  # the secret is still the same
+    assert (changed.daily_input_tokens, changed.daily_output_tokens) == (None, 800)
+
+    assert set_budget(key.id) == 2  # nothing to change
+    assert set_budget(key.id, "--daily-output", "-1") == 2
+    assert set_budget("key_missing", "--daily-output", "1") == 1
+    store.revoke(key.id)
+    assert set_budget(key.id, "--daily-output", "1") == 1
+    assert store.get(key.id).daily_output_tokens == 800
+
+
 def test_keys_use_gateway_db_from_the_environment(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ):

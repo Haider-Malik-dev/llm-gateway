@@ -67,6 +67,20 @@ def build_parser() -> argparse.ArgumentParser:
     create.add_argument("--daily-output", type=int, metavar="TOKENS", help="output token budget")
     create.set_defaults(handler=cmd_keys_create)
 
+    budget = key_commands.add_parser(
+        "set-budget", help="change a key's daily budgets; the app keeps its key"
+    )
+    budget.add_argument("key_id")
+    for kind in ("input", "output"):
+        budget.add_argument(
+            f"--daily-{kind}",
+            type=_tokens_or_unlimited,
+            default=argparse.SUPPRESS,
+            metavar="TOKENS",
+            help=f"{kind} token budget, or 'unlimited' (default: unchanged)",
+        )
+    budget.set_defaults(handler=cmd_keys_set_budget)
+
     listing = key_commands.add_parser("list", help="show keys, budgets and today's usage")
     listing.set_defaults(handler=cmd_keys_list)
 
@@ -125,6 +139,13 @@ def _key_store(args: argparse.Namespace) -> KeyStore:
     return KeyStore(connect(args.db or Settings.from_env().db_path))
 
 
+def _tokens_or_unlimited(text: str) -> int | None:
+    try:
+        return None if text == "unlimited" else int(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"{text!r} is not a number or 'unlimited'") from None
+
+
 def _budget(value: int | None) -> str:
     return "unlimited" if value is None else f"{value:,}"
 
@@ -141,6 +162,27 @@ def cmd_keys_create(args: argparse.Namespace) -> int:
         file=sys.stderr,
     )
     print(secret)
+    return 0
+
+
+def cmd_keys_set_budget(args: argparse.Namespace) -> int:
+    given = vars(args)
+    if not given.keys() & {"daily_input", "daily_output"}:
+        raise ValueError("give --daily-input, --daily-output or both")
+    store = _key_store(args)
+    key = store.get(args.key_id)
+    if key is None or not store.set_budgets(
+        key.id,
+        daily_input_tokens=given.get("daily_input", key.daily_input_tokens),
+        daily_output_tokens=given.get("daily_output", key.daily_output_tokens),
+    ):
+        print(f"error: no active key with id {args.key_id}", file=sys.stderr)
+        return 1
+    key = store.get(key.id)
+    print(
+        f"{key.id} ({key.name}): daily input {_budget(key.daily_input_tokens)}, "
+        f"daily output {_budget(key.daily_output_tokens)}."
+    )
     return 0
 
 

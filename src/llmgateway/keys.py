@@ -65,6 +65,11 @@ def hash_secret(secret: str) -> str:
     return hashlib.sha256(secret.encode("utf-8")).hexdigest()
 
 
+def _check_budgets(*limits: int | None) -> None:
+    if any(limit is not None and limit < 0 for limit in limits):
+        raise ValueError("daily budgets must be >= 0")
+
+
 class KeyStore:
     def __init__(self, db: sqlite3.Connection, clock: Callable[[], float] = time.time) -> None:
         self.db = db
@@ -79,9 +84,7 @@ class KeyStore:
         daily_output_tokens: int | None = None,
     ) -> tuple[ApiKey, str]:
         """Issue a key. The secret is returned once; only its hash is stored."""
-        for limit in (daily_input_tokens, daily_output_tokens):
-            if limit is not None and limit < 0:
-                raise ValueError("daily budgets must be >= 0")
+        _check_budgets(daily_input_tokens, daily_output_tokens)
         secret = KEY_PREFIX + secrets.token_urlsafe(24)
         key = ApiKey(
             id="key_" + secrets.token_hex(4),
@@ -116,6 +119,19 @@ class KeyStore:
     def list(self) -> list[ApiKey]:
         rows = self.db.execute(f"SELECT {_KEY_COLUMNS} FROM api_keys ORDER BY created_at")
         return [ApiKey(*row) for row in rows]
+
+    def set_budgets(
+        self, key_id: str, *, daily_input_tokens: int | None, daily_output_tokens: int | None
+    ) -> bool:
+        """Change both budgets of an active key. Its next request is checked against them."""
+        _check_budgets(daily_input_tokens, daily_output_tokens)
+        cursor = self.db.execute(
+            "UPDATE api_keys SET daily_input_tokens = ?, daily_output_tokens = ?"
+            " WHERE id = ? AND revoked_at IS NULL",
+            (daily_input_tokens, daily_output_tokens, key_id),
+        )
+        self.db.commit()
+        return cursor.rowcount == 1
 
     def revoke(self, key_id: str) -> bool:
         cursor = self.db.execute(
