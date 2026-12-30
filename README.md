@@ -315,13 +315,16 @@ key. `test_sdk_client_variables_are_ignored` checks this.
 | `GATEWAY_ADMIN_TOKEN` | unset | Bearer token required by `GET /stats`; unset means open |
 | `GATEWAY_PRICES` | built in | JSON `{"model": [input, output]}` in USD per 1M tokens, merged over the built-in table |
 
-The built-in price table in `config.py` has `claude-opus-5-5` ($4 / $20), `claude-sonnet-5-5`
-($2 / $10) and `claude-haiku-5-5` ($0.10 / $0.50) per 1M input / output tokens. Prompt cache
-writes cost 1.25x the input rate, or 2x with a one-hour lifetime. Cache reads cost 0.05x on
-Opus 5.5 and Sonnet 5.5 and 0.1x on Haiku 5.5. A model added through `GATEWAY_PRICES` gets its
-read rate from `CACHE_READ_MULTIPLIERS` in `config.py`, and 0.1x if it is not listed there.
-A dated id such as `claude-haiku-4-5-20251001` uses the price of the short name unless it has
-its own.
+The built-in price table in `config.py` has the
+[list prices](https://platform.claude.com/docs/en/about-claude/pricing) of 30 December 2026 for
+every model that page did not mark as retired, for example `claude-opus-5-6` ($4 / $20),
+`claude-sonnet-5-6` ($2 / $10) and `claude-haiku-5-5` ($0.10 / $0.50, and five times that when
+the prompt is over 100,000 tokens) per 1M input / output tokens. Prompt cache writes cost 1.25x
+the input rate, or 2x with a one-hour lifetime. Cache reads cost 0.1x, or 0.05x on Opus and
+Sonnet 5.5 and 5.6, or 0.025x on Fable and Mythos 5.1 and 5.2. A model added through
+`GATEWAY_PRICES` gets its read rate from `CACHE_READ_MULTIPLIERS` in `config.py`, and 0.1x if it
+is not listed there. A dated id such as `claude-haiku-4-5-20251001` uses the price of the short
+name unless it has its own.
 
 `llm-gateway serve` takes `--host` (default `127.0.0.1`), `--port` (8000), `--workers`,
 `--access-log` and `--log-level`. `llm-gateway fake-upstream --help` lists the failure
@@ -498,9 +501,8 @@ Messages API error shape, so SDK clients raise the usual exception types.
 - Tested with one worker process. `--workers` exists and SQLite's WAL mode allows several
   processes on one file, but that has not been load-tested, and a SQLite file does not span
   several hosts.
-- Cost estimates use list prices from the table. They ignore fast mode, long-context pricing,
-  data residency and server-tool fees, and a model missing from the table is logged with no
-  cost.
+- Cost estimates use list prices from the table. They ignore fast mode, data residency and
+  server-tool fees, and a model missing from the table is logged with no cost.
 - No TLS. Run it behind a reverse proxy, or on a private network, if clients are not on the
   same host.
 - The benchmark uses the fake upstream on one machine, so it measures the gateway's own

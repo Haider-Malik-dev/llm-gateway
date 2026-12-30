@@ -22,7 +22,7 @@ def test_env_overrides(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setenv("GATEWAY_CACHE_SHARED", "true")
     monkeypatch.setenv("GATEWAY_MAX_RETRIES", "0")
     monkeypatch.setenv("GATEWAY_RETRY_TOTAL_TIMEOUT", "2.5")
-    monkeypatch.setenv("GATEWAY_PRICES", '{"claude-opus-5": [5, 25]}')
+    monkeypatch.setenv("GATEWAY_PRICES", '{"claude-opus-5": [4.5, 22.5], "my-model": [1, 2]}')
 
     settings = Settings.from_env()
 
@@ -32,7 +32,8 @@ def test_env_overrides(monkeypatch: pytest.MonkeyPatch):
     assert settings.cache_shared is True
     assert settings.max_retries == 0
     assert settings.retry_total_timeout_s == 2.5
-    assert settings.prices["claude-opus-5"] == (5.0, 25.0)
+    assert settings.prices["claude-opus-5"] == (4.5, 22.5)
+    assert settings.prices["my-model"] == (1.0, 2.0)
     assert settings.prices["claude-opus-5-5"] == DEFAULT_PRICES["claude-opus-5-5"]
 
 

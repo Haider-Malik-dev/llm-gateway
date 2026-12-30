@@ -13,6 +13,7 @@ from llmgateway.config import (
     CACHE_WRITE_1H_MULTIPLIER,
     CACHE_WRITE_5M_MULTIPLIER,
     DEFAULT_CACHE_READ_MULTIPLIER,
+    LONG_PROMPT_MULTIPLIERS,
 )
 
 # The date in a pinned model id, as in claude-haiku-4-5-20251001.
@@ -78,7 +79,12 @@ def estimate_cost(
         + usage.cache_read_input_tokens
         * CACHE_READ_MULTIPLIERS.get(short_name, DEFAULT_CACHE_READ_MULTIPLIER)
     )
-    return (input_units * input_price + usage.output_tokens * output_price) / 1_000_000
+    cost = (input_units * input_price + usage.output_tokens * output_price) / 1_000_000
+    if long_prompt := LONG_PROMPT_MULTIPLIERS.get(short_name):
+        limit, multiplier = long_prompt
+        if usage.total_input_tokens > limit:
+            cost *= multiplier
+    return cost
 
 
 class SSEUsageTracker:

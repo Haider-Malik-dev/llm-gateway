@@ -13,12 +13,31 @@ DEFAULT_UPSTREAM_URL = "https://api.anthropic.com"
 # List prices from https://platform.claude.com/docs/en/about-claude/pricing. This is the one
 # place to update when they change; GATEWAY_PRICES can add or override models without a release.
 
-# USD per 1M tokens as (input, output).
+# USD per 1M tokens as (input, output), as listed on 2026-12-30.
 DEFAULT_PRICES: dict[str, tuple[float, float]] = {
+    "claude-fable-5-2": (8.00, 40.00),
+    "claude-mythos-5-2": (8.00, 40.00),
+    "claude-fable-5-1": (10.00, 50.00),
+    "claude-mythos-5-1": (10.00, 50.00),
+    "claude-fable-5": (10.00, 50.00),
+    "claude-mythos-5": (10.00, 50.00),
+    "claude-opus-5-6": (4.00, 20.00),
     "claude-opus-5-5": (4.00, 20.00),
+    "claude-opus-5": (5.00, 25.00),
+    "claude-opus-4-8": (5.00, 25.00),
+    "claude-opus-4-7": (5.00, 25.00),
+    "claude-opus-4-6": (5.00, 25.00),
+    "claude-opus-4-5": (5.00, 25.00),
+    "claude-sonnet-5-6": (2.00, 10.00),
     "claude-sonnet-5-5": (2.00, 10.00),
+    "claude-sonnet-5": (2.00, 10.00),
+    "claude-sonnet-4-6": (3.00, 15.00),
     "claude-haiku-5-5": (0.10, 0.50),
+    "claude-haiku-4-5": (1.00, 5.00),
 }
+
+# Models that charge a multiple of every price once the prompt is over this many tokens.
+LONG_PROMPT_MULTIPLIERS: dict[str, tuple[int, float]] = {"claude-haiku-5-5": (100_000, 5.0)}
 
 # Prompt caching prices, as multiples of the input price. Writes depend on how long the entry
 # lives, reads on the model: those missing from CACHE_READ_MULTIPLIERS pay the default.

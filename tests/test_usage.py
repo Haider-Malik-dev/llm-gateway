@@ -1,7 +1,7 @@
 import pytest
 from fakes import sse_bytes, stream_events
 
-from llmgateway.config import DEFAULT_PRICES
+from llmgateway.config import CACHE_READ_MULTIPLIERS, DEFAULT_PRICES
 from llmgateway.usage import SSEUsageTracker, Usage, estimate_cost
 
 
@@ -80,8 +80,40 @@ def test_cost_estimate_uses_the_price_table():
     ],
 )
 def test_cache_reads_cost_the_list_price_of_the_model(model: str, expected: float):
-    usage = Usage(cache_read_input_tokens=1_000_000)
+    usage = Usage(cache_read_input_tokens=100_000)  # the longest prompt at Haiku's lower price
+    assert estimate_cost(DEFAULT_PRICES, model, usage) == pytest.approx(expected / 10)
+
+
+def test_models_with_a_cache_discount_have_a_price():
+    assert set(CACHE_READ_MULTIPLIERS) <= set(DEFAULT_PRICES)
+
+
+@pytest.mark.parametrize(
+    ("model", "expected"),
+    [
+        # USD for 1M input and 1M output tokens, from the same page.
+        ("claude-fable-5-2", 48.0),
+        ("claude-opus-5-6", 24.0),
+        ("claude-opus-5", 30.0),
+        ("claude-sonnet-5-6", 12.0),
+        ("claude-sonnet-4-6", 18.0),
+        ("claude-haiku-4-5-20251001", 6.0),
+    ],
+)
+def test_models_besides_the_5_5_family_are_priced(model: str, expected: float):
+    usage = Usage(input_tokens=1_000_000, output_tokens=1_000_000)
     assert estimate_cost(DEFAULT_PRICES, model, usage) == pytest.approx(expected)
+
+
+def test_haiku_5_5_costs_more_once_the_prompt_is_long():
+    # The whole prompt counts, cached tokens included, and every price of the request goes up.
+    at_the_limit = Usage(input_tokens=40_000, cache_read_input_tokens=60_000, output_tokens=1000)
+    cost = estimate_cost(DEFAULT_PRICES, "claude-haiku-5-5", at_the_limit)
+    assert cost == pytest.approx((40_000 * 0.10 + 60_000 * 0.01 + 1000 * 0.50) / 1_000_000)
+
+    over = Usage(input_tokens=40_001, cache_read_input_tokens=60_000, output_tokens=1000)
+    cost = estimate_cost(DEFAULT_PRICES, "claude-haiku-5-5", over)
+    assert cost == pytest.approx((40_001 * 0.50 + 60_000 * 0.05 + 1000 * 2.50) / 1_000_000)
 
 
 def test_cache_read_discount_of_models_added_by_the_user():
