@@ -1,13 +1,17 @@
 from __future__ import annotations
 
 import json
+import logging
 import math
 import random
 import secrets
+import sqlite3
 import time
-from collections.abc import AsyncIterator
+from collections import deque
+from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
+from functools import partial
 from typing import Any
 
 import anyio
@@ -26,6 +30,14 @@ from llmgateway.keys import ApiKey, KeyStore, OverBudget
 from llmgateway.requestlog import LogEntry, RequestLog
 from llmgateway.retry import RetryPolicy, UpstreamResult, send_with_retries
 from llmgateway.usage import SSEUsageTracker, Usage, estimate_cost
+
+log = logging.getLogger("uvicorn.error")
+
+# After a write failed, others wait this long before the database is tried again. A locked
+# file makes each attempt take the whole busy timeout, and nothing else runs meanwhile.
+WRITE_PAUSE_S = 10.0
+# Writes kept in memory while the database does not take them. The oldest go first.
+MAX_UNSAVED = 10_000
 
 FORWARD_RESPONSE_HEADERS = ("request-id", "retry-after", "retry-after-ms", "x-should-retry")
 
@@ -68,10 +80,38 @@ class Gateway:
         self.keys = KeyStore(self.db)
         self.cache = ResponseCache(self.db, settings.cache_ttl_s)
         self.log = RequestLog(self.db)
+        self._unsaved: deque[Callable[[], object]] = deque(maxlen=MAX_UNSAVED)
+        self._write_again_at = 0.0
 
     async def aclose(self) -> None:
         await self.http.aclose()
+        self._write_again_at = 0.0
+        self._flush()
         self.db.close()
+
+    def _save(self, write: Callable[[], object]) -> None:
+        """Write to the database now, or later if it is locked or the disk is full.
+
+        By this point the answer is there and paid for. An error here would keep it from the
+        client, whose SDK would then pay for it again.
+        """
+        self._unsaved.append(write)
+        if time.monotonic() >= self._write_again_at:
+            self._flush()
+
+    def _flush(self) -> None:
+        while self._unsaved:
+            try:
+                self._unsaved[0]()
+            except sqlite3.OperationalError as exc:
+                self.db.rollback()  # or this connection keeps reading the data of this moment
+                self._write_again_at = time.monotonic() + WRITE_PAUSE_S
+                log.warning("database: %s; %d writes are waiting", exc, len(self._unsaved))
+                return
+            except Exception:  # such as a token count too large for SQLite
+                self.db.rollback()
+                log.exception("database: dropped a write that can never succeed")
+            self._unsaved.popleft()
 
     async def messages(self, request: Request) -> Response:
         call = _Call(started=time.perf_counter())
@@ -125,7 +165,7 @@ class Gateway:
             usage = Usage.from_message(message)
             model = message.get("model") if message else None
             if key_for_cache and message is not None and response_is_cacheable(message):
-                self.cache.put(key_for_cache, upstream.content, model, usage)
+                self._save(partial(self.cache.put, key_for_cache, upstream.content, model, usage))
         else:
             error = _error_type(upstream.content)
         response = self._relay(upstream, result)
@@ -217,27 +257,27 @@ class Gateway:
         elif usage.total_input_tokens or usage.output_tokens:
             cost = estimate_cost(self.settings.prices, model, usage)
             if call.key is not None:
-                self.keys.add_usage(call.key.id, usage.total_input_tokens, usage.output_tokens)
+                tokens = (usage.total_input_tokens, usage.output_tokens)
+                self._save(partial(self.keys.add_usage, call.key.id, *tokens))
         else:
             cost = None if status == 200 else 0.0
-        self.log.record(
-            LogEntry(
-                ts=time.time(),
-                key_id=call.key.id if call.key else None,
-                client=call.key.name if call.key else None,
-                model=model,
-                stream=call.stream,
-                status=status,
-                latency_ms=round((time.perf_counter() - call.started) * 1000, 3),
-                upstream_ms=result.upstream_ms if result else None,
-                retries=result.retries if result else 0,
-                cache_hit=cache_hit,
-                input_tokens=usage.total_input_tokens,
-                output_tokens=usage.output_tokens,
-                cost_usd=cost,
-                error=error,
-            )
+        entry = LogEntry(
+            ts=time.time(),
+            key_id=call.key.id if call.key else None,
+            client=call.key.name if call.key else None,
+            model=model,
+            stream=call.stream,
+            status=status,
+            latency_ms=round((time.perf_counter() - call.started) * 1000, 3),
+            upstream_ms=result.upstream_ms if result else None,
+            retries=result.retries if result else 0,
+            cache_hit=cache_hit,
+            input_tokens=usage.total_input_tokens,
+            output_tokens=usage.output_tokens,
+            cost_usd=cost,
+            error=error,
         )
+        self._save(partial(self.log.record, entry))
 
     def _authenticate(self, request: Request) -> ApiKey | Response:
         # The SDK sends api_key as x-api-key; a bearer token works for other clients.

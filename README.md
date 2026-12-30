@@ -11,7 +11,7 @@ same test fixture) get paid for again and again. `llm-gateway` sits between thos
 `api.anthropic.com` and handles it in one place. Apps keep using the official SDK; they change
 `base_url` and use a key the gateway issued instead of the real Anthropic key.
 
-It is deliberately small: one FastAPI app, one SQLite file, under 1,900 lines of Python in
+It is deliberately small: one FastAPI app, one SQLite file, under 2,000 lines of Python in
 `src/`. It proxies `POST /v1/messages` with the same request and response shapes, including
 streaming. It ships a fake upstream with failure injection, so the tests and the benchmark
 below run without an API key.
@@ -484,6 +484,12 @@ that crosses it (the example above) and by requests already in flight.
 database. The calls are single-row inserts, upserts and primary-key lookups made directly on
 the event loop; the benchmark's per-request overhead includes them. That keeps the code short
 and is fine for one process; it is the first thing to change for a busy multi-worker setup.
+
+**A database problem does not cost an answer.** When a write fails because the file is locked (a
+backup, another program) or the disk is full, the client still gets its answer: with an error
+instead, its SDK would send the request again and pay for it again. The cache entry, the usage and
+the log row wait in memory, up to 10,000 of them, and are written once the database takes them, at
+the latest when the gateway stops. Until then a budget can be overshot by the requests that wait.
 
 **Errors look like the API's errors.** Everything the gateway itself rejects (bad key, bad
 JSON, over budget, unknown path, upstream unreachable as 502, upstream timeout as 504) uses the
