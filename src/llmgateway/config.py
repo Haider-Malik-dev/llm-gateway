@@ -71,6 +71,7 @@ ENV_NAMES = {
     "retry_max_delay_s": "GATEWAY_RETRY_MAX_DELAY",
     "retry_total_timeout_s": "GATEWAY_RETRY_TOTAL_TIMEOUT",
     "admin_token": "GATEWAY_ADMIN_TOKEN",
+    "log_days": "GATEWAY_LOG_DAYS",
 }
 
 
@@ -91,6 +92,8 @@ class Settings(BaseModel):
     retry_total_timeout_s: float = Field(default=30.0, ge=0)
     # When set, GET /stats requires it as a bearer token.
     admin_token: str | None = None
+    # Days a request stays in the log. 0 keeps everything.
+    log_days: float = Field(default=0, ge=0)
     prices: dict[str, tuple[float, float]] = Field(default_factory=lambda: dict(DEFAULT_PRICES))
 
     @field_validator("upstream_url")

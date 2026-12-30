@@ -134,3 +134,29 @@ async def test_stats_window_is_validated(make_gateway: MakeGateway):
     response = await gw.client.get("/stats", params={"hours": 0})
     assert response.status_code == 400
     assert response.json()["error"]["type"] == "invalid_request_error"
+
+
+def test_old_rows_are_deleted_at_startup_and_while_running(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    monkeypatch.setattr("llmgateway.requestlog.PURGE_EVERY", 2)
+    day = 24 * 3600
+    now = 100 * day
+    db = connect(tmp_path / "log.sqlite3")
+    for age in (8, 6.5, 1):
+        RequestLog(db, clock=lambda: now).record(entry(ts=now - age * day))
+    assert len(RequestLog(db, clock=lambda: now).recent()) == 3  # the default keeps everything
+
+    log = RequestLog(db, clock=lambda: now, keep_days=7)
+    assert [e.ts for e in log.recent()] == [now - day, now - 6.5 * day]
+
+    now += day
+    log.record(entry(ts=now))
+    assert len(log.recent()) == 3
+    log.record(entry(ts=now))
+    assert [e.ts for e in log.recent()] == [now, now, now - 2 * day]
+
+
+async def test_the_gateway_uses_the_setting(make_gateway: MakeGateway):
+    gw = make_gateway(ScriptedUpstream().transport, log_days=30)
+    assert gw.gateway.log.keep_days == 30

@@ -32,6 +32,10 @@ CREATE INDEX IF NOT EXISTS requests_ts ON requests (ts);
 """
 
 
+# With a limit on their age, old rows are deleted at startup and every this many requests.
+PURGE_EVERY = 1000
+
+
 @dataclass(frozen=True)
 class LogEntry:
     ts: float
@@ -65,10 +69,18 @@ def percentile(values: Sequence[float], p: float) -> float | None:
 
 
 class RequestLog:
-    def __init__(self, db: sqlite3.Connection, clock: Callable[[], float] = time.time) -> None:
+    def __init__(
+        self,
+        db: sqlite3.Connection,
+        clock: Callable[[], float] = time.time,
+        keep_days: float = 0,
+    ) -> None:
         self.db = db
         self.clock = clock
+        self.keep_days = keep_days  # 0 keeps every row
+        self._writes = 0
         self.db.executescript(SCHEMA)
+        self.purge_old()
 
     def record(self, entry: LogEntry) -> None:
         placeholders = ", ".join("?" * len(fields(LogEntry)))
@@ -76,6 +88,18 @@ class RequestLog:
             f"INSERT INTO requests ({_COLUMNS}) VALUES ({placeholders})", astuple(entry)
         )
         self.db.commit()
+        self._writes += 1
+        if self._writes % PURGE_EVERY == 0:
+            self.purge_old()
+
+    def purge_old(self) -> int:
+        """Delete rows older than `keep_days`. SQLite reuses their space for new ones."""
+        if not self.keep_days:
+            return 0
+        oldest = self.clock() - self.keep_days * 24 * 3600
+        cursor = self.db.execute("DELETE FROM requests WHERE ts < ?", (oldest,))
+        self.db.commit()
+        return cursor.rowcount
 
     def recent(self, limit: int = 100) -> list[LogEntry]:
         rows = self.db.execute(

@@ -80,7 +80,7 @@ class Gateway:
         self.db = connect(settings.db_path)
         self.keys = KeyStore(self.db)
         self.cache = ResponseCache(self.db, settings.cache_ttl_s)
-        self.log = RequestLog(self.db)
+        self.log = RequestLog(self.db, keep_days=settings.log_days)
         # Cacheable requests that are upstream now, by cache key.
         self._in_flight: dict[str, asyncio.Event] = {}
         self._unsaved: deque[Callable[[], object]] = deque(maxlen=MAX_UNSAVED)

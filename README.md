@@ -324,6 +324,7 @@ key. `test_sdk_client_variables_are_ignored` checks this.
 | `GATEWAY_RETRY_BASE_DELAY` | `0.5` | Seconds; the n-th retry waits up to `base * 2^n` |
 | `GATEWAY_RETRY_MAX_DELAY` | `8` | Seconds; cap on a single backoff wait |
 | `GATEWAY_RETRY_TOTAL_TIMEOUT` | `30` | Seconds; cap on all retrying for one request, from the first attempt |
+| `GATEWAY_LOG_DAYS` | `0` | Days a request stays in the log; `0` keeps every row |
 | `GATEWAY_ADMIN_TOKEN` | unset | Bearer token required by `GET /stats`; unset means open |
 | `GATEWAY_PRICES` | built in | JSON `{"model": [input, output]}` in USD per 1M tokens, merged over the built-in table |
 
@@ -515,8 +516,9 @@ Messages API error shape, so SDK clients raise the usual exception types.
 - When a client disconnects mid-stream, the output tokens generated so far are usually not
   counted: the API reports them in the final `message_delta`, which never arrives. Budgets and
   cost estimates undercount by that much.
-- The request log grows without limit; there is no rotation. `/stats` computes percentiles in
-  Python over every row in the window, which gets slow on a large log.
+- The request log grows without limit unless `GATEWAY_LOG_DAYS` is set. Old rows are deleted at
+  startup and every 1,000 requests; the file does not shrink, SQLite fills the space again. `/stats`
+  computes percentiles in Python over every row in the window, which gets slow on a large log.
 - `/stats` is open unless `GATEWAY_ADMIN_TOKEN` is set. Keys are managed with the CLI on the
   database file; there is no admin API.
 - Tested with one worker process. `--workers` exists and SQLite's WAL mode allows several
