@@ -75,8 +75,8 @@ One `POST /v1/messages` goes through these steps:
    429 and nothing is sent upstream.
 4. **Cache.** If the request is cacheable and a live entry exists, the stored response is
    returned with `x-gateway-cache: hit`.
-5. **Upstream.** The original request bytes go upstream with the client's `anthropic-version`
-   and `anthropic-beta` headers and the gateway's own key (`GATEWAY_UPSTREAM_API_KEY`). No
+5. **Upstream.** The original request bytes and query string go upstream with the client's
+   `anthropic-version` and `anthropic-beta` headers and the gateway's own key (`GATEWAY_UPSTREAM_API_KEY`). No
    other client header is forwarded. Retries happen here.
 6. **Respond.** A JSON response is relayed with its status code; a stream is passed through
    chunk by chunk. A complete answer to a cacheable request is stored.
@@ -428,8 +428,8 @@ change. Only complete answers are stored (`stop_reason` of `end_turn`,
 an hour.
 
 **The cache key covers everything that changes the answer.** It is a SHA-256 over the
-normalised body plus the upstream URL, `anthropic-version` and the sorted `anthropic-beta`
-values. Normalising means key order and whitespace do not matter, `stream: false` equals no
+normalised body plus the upstream URL, the query string, `anthropic-version` and the sorted
+`anthropic-beta` values. Normalising means key order and whitespace do not matter, `stream: false` equals no
 `stream`, and string `content` or `system` equals the single text block it is shorthand for.
 By default the key also includes the client key's id, so one app can never be served another
 app's answer, which matters when prompts carry customer data. `GATEWAY_CACHE_SHARED=true`

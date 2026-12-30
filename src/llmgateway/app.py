@@ -277,6 +277,7 @@ class Gateway:
             upstream_url=self.settings.upstream_url,
             anthropic_version=request.headers.get("anthropic-version"),
             anthropic_beta=_betas(request),
+            query=request.url.query,
         )
 
     def _upstream_request(self, request: Request, raw: bytes) -> httpx.Request:
@@ -289,8 +290,11 @@ class Gateway:
             headers["anthropic-beta"] = betas
         if self.settings.upstream_api_key:
             headers["x-api-key"] = self.settings.upstream_api_key
+        url = "/v1/messages"
+        if query := request.url.query:  # some clients call /v1/messages?beta=true
+            url += f"?{query}"
         # The original bytes go upstream untouched; parsing was only for the gateway's checks.
-        return self.http.build_request("POST", "/v1/messages", content=raw, headers=headers)
+        return self.http.build_request("POST", url, content=raw, headers=headers)
 
     def _gateway_headers(self, result: UpstreamResult) -> dict[str, str]:
         headers = {

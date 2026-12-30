@@ -58,6 +58,25 @@ async def test_every_anthropic_beta_header_counts(make_gateway: MakeGateway):
     assert as_list.headers["x-gateway-cache"] == "hit"
 
 
+async def test_the_query_string_is_forwarded(make_gateway: MakeGateway):
+    upstream = ScriptedUpstream()
+    gw = make_gateway(upstream.transport, upstream_url="http://upstream.test/proxy")
+
+    async def post(path: str) -> str:
+        headers = {"anthropic-version": API_VERSION}
+        response = await gw.client.post(path, json=REQUEST, headers=headers)
+        return response.headers["x-gateway-cache"]
+
+    assert await post("/v1/messages?beta=true&tag=a%26b") == "miss"
+    assert upstream.requests[0].url == (
+        "http://upstream.test/proxy/v1/messages?beta=true&tag=a%26b"
+    )
+    # It may change the answer, so it is part of the cache key.
+    assert await post("/v1/messages") == "miss"
+    assert upstream.requests[1].url == "http://upstream.test/proxy/v1/messages"
+    assert await post("/v1/messages?beta=true&tag=a%26b") == "hit"
+
+
 async def test_retries_overloaded_then_succeeds(make_gateway: MakeGateway):
     upstream = ScriptedUpstream(failure(529), failure(500, "api_error"), ok())
     gw = make_gateway(upstream.transport)

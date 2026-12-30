@@ -112,6 +112,7 @@ def cache_key(
     upstream_url: str,
     anthropic_version: str | None,
     anthropic_beta: str | None,
+    query: str = "",
 ) -> str:
     """SHA-256 over the normalised body plus everything outside it that changes the answer."""
     betas = sorted(b.strip() for b in (anthropic_beta or "").split(",") if b.strip())
@@ -120,6 +121,7 @@ def cache_key(
         "upstream": upstream_url,
         "anthropic_version": anthropic_version,
         "anthropic_beta": betas,
+        "query": query,
         "body": normalise(body),
     }
     encoded = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
