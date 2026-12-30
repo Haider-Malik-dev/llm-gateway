@@ -19,8 +19,8 @@ below run without an API key.
 ## What it does
 
 - **Exact-match response cache.** A repeated request is answered from SQLite without calling
-  the API. Only requests that are safe to replay are cached (see "Design notes"); streams are
-  never cached. The TTL is configurable.
+  the API, and identical requests that arrive together share one call. Only requests that are safe
+  to replay are cached (see "Design notes"); streams are never cached. The TTL is configurable.
 - **Retries.** 429, 529, other 5xx and connection errors are retried with exponential backoff
   and full jitter, honouring `retry-after`, with a cap on total retry time. Other 4xx errors
   are never retried.
@@ -74,7 +74,8 @@ One `POST /v1/messages` goes through these steps:
 3. **Budget.** If the key has already used its daily input or output budget, the client gets a
    429 and nothing is sent upstream.
 4. **Cache.** If the request is cacheable and a live entry exists, the stored response is
-   returned with `x-gateway-cache: hit`.
+   returned with `x-gateway-cache: hit`. If the same request is upstream at that moment, this one
+   waits for its answer instead of paying for a second one.
 5. **Upstream.** The original request bytes and query string go upstream with the client's
    `anthropic-version` and `anthropic-beta` headers and the gateway's own key (`GATEWAY_UPSTREAM_API_KEY`). No
    other client header is forwarded. Retries happen here.
@@ -501,9 +502,12 @@ Messages API error shape, so SDK clients raise the usual exception types.
   Models API are not.
 - Budgets are soft limits: the request that crosses a limit finishes, and concurrent requests
   that passed the check before it are not stopped.
-- The cache is exact-match only, and two identical requests in flight at the same moment both
-  miss and both go upstream. A hit returns the same sample for the whole TTL. Prompts and
+- The cache is exact-match only. A hit returns the same sample for the whole TTL. Prompts and
   responses are stored unencrypted in the SQLite file.
+- Identical requests that arrive together share one upstream call, but only within one worker
+  process, and only if the answer can be stored. After a refusal or an error, the ones that waited
+  ask for themselves, so they can take twice as long. Their waiting time counts in
+  `latency_ms_cache_hit`.
 - When a client disconnects mid-stream, the output tokens generated so far are usually not
   counted: the API reports them in the final `message_delta`, which never arrives. Budgets and
   cost estimates undercount by that much.

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import math
@@ -80,6 +81,8 @@ class Gateway:
         self.keys = KeyStore(self.db)
         self.cache = ResponseCache(self.db, settings.cache_ttl_s)
         self.log = RequestLog(self.db)
+        # Cacheable requests that are upstream now, by cache key.
+        self._in_flight: dict[str, asyncio.Event] = {}
         self._unsaved: deque[Callable[[], object]] = deque(maxlen=MAX_UNSAVED)
         self._write_again_at = 0.0
 
@@ -129,19 +132,38 @@ class Gateway:
         if over is not None:
             return self._finish(call, self._over_budget(key, over), error="budget_exceeded")
 
-        key_for_cache: str | None = None
-        cache_state = "bypass"
-        if self.cache.enabled and skip_reason(body, request.headers) is None:
-            key_for_cache = self._cache_key(key, body, request)
-            hit = self.cache.get(key_for_cache)
-            if hit is not None:
-                response = Response(
-                    hit.body, media_type="application/json", headers={"x-gateway-cache": "hit"}
-                )
-                usage = Usage(input_tokens=hit.input_tokens, output_tokens=hit.output_tokens)
-                return self._finish(call, response, usage=usage, model=hit.model, cache_hit=True)
-            cache_state = "miss"
+        if not self.cache.enabled or skip_reason(body, request.headers) is not None:
+            return await self._ask_upstream(call, request, raw)
+        key_for_cache = self._cache_key(key, body, request)
+        if (hit := self._from_cache(call, key_for_cache)) is not None:
+            return hit
+        if (same := self._in_flight.get(key_for_cache)) is not None:
+            # The same question is upstream already. Its answer will do for both, unless it is
+            # one that may not be stored; then this request asks for itself.
+            await same.wait()
+            if (hit := self._from_cache(call, key_for_cache)) is not None:
+                return hit
+            return await self._ask_upstream(call, request, raw, key_for_cache)
+        self._in_flight[key_for_cache] = done = asyncio.Event()
+        try:
+            return await self._ask_upstream(call, request, raw, key_for_cache)
+        finally:
+            del self._in_flight[key_for_cache]
+            done.set()
 
+    def _from_cache(self, call: _Call, key: str) -> Response | None:
+        hit = self.cache.get(key)
+        if hit is None:
+            return None
+        response = Response(
+            hit.body, media_type="application/json", headers={"x-gateway-cache": "hit"}
+        )
+        usage = Usage(input_tokens=hit.input_tokens, output_tokens=hit.output_tokens)
+        return self._finish(call, response, usage=usage, model=hit.model, cache_hit=True)
+
+    async def _ask_upstream(
+        self, call: _Call, request: Request, raw: bytes, key_for_cache: str | None = None
+    ) -> Response:
         result = await send_with_retries(
             self.http,
             lambda: self._upstream_request(request, raw),
@@ -169,7 +191,7 @@ class Gateway:
         else:
             error = _error_type(upstream.content)
         response = self._relay(upstream, result)
-        response.headers["x-gateway-cache"] = cache_state
+        response.headers["x-gateway-cache"] = "miss" if key_for_cache else "bypass"
         return self._finish(call, response, result=result, usage=usage, model=model, error=error)
 
     def _stream(
