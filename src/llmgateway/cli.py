@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import io
 import sys
 from datetime import UTC, datetime
 from pathlib import Path
@@ -14,6 +15,10 @@ LOG_LEVELS = ["critical", "error", "warning", "info", "debug"]
 
 
 def main(argv: list[str] | None = None) -> int:
+    for stream in (sys.stdout, sys.stderr):
+        # A pipe on Windows gets the local code page, which cannot hold every client name.
+        if isinstance(stream, io.TextIOWrapper):
+            stream.reconfigure(encoding="utf-8")
     load_env_file()
     args = build_parser().parse_args(argv)
     try:

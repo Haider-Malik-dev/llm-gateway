@@ -1,3 +1,6 @@
+import os
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -108,3 +111,16 @@ def test_serve_needs_the_key_of_the_real_api(monkeypatch: pytest.MonkeyPatch, tm
     monkeypatch.setenv("GATEWAY_UPSTREAM_API_KEY", "sk-test")
     assert main(["serve", "--port", "2"]) == 0
     assert started == [1, 2]
+
+
+def test_client_names_that_a_windows_code_page_cannot_hold(tmp_path: Path):
+    KeyStore(connect(tmp_path / "gw.sqlite3")).create("\u0639\u0627\u0626\u0634\u06c1")
+    KeyStore(connect(tmp_path / "gw.sqlite3")).create("billing-bot")
+    done = subprocess.run(
+        [sys.executable, "-m", "llmgateway", "keys", "--db", tmp_path / "gw.sqlite3", "list"],
+        capture_output=True,
+        env={**os.environ, "PYTHONIOENCODING": "cp1252", "PYTHONUTF8": "0"},
+    )
+    assert done.returncode == 0, done.stderr.decode()
+    out = done.stdout.decode("utf-8")
+    assert "\u0639\u0627\u0626\u0634\u06c1" in out and "billing-bot" in out
