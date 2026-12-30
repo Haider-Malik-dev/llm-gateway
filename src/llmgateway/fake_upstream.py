@@ -55,12 +55,12 @@ class FakeConfig:
             raise ValueError("latencies and retry_after_s must be >= 0")
 
 
-def _validate(body: Any) -> str | None:
+def _validate(body: Any, needs_max_tokens: bool = True) -> str | None:
     if not isinstance(body, dict):
         return "request body must be a JSON object"
     if not isinstance(body.get("model"), str):
         return "model: field required"
-    max_tokens = body.get("max_tokens")
+    max_tokens = body.get("max_tokens") if needs_max_tokens else 1
     if not isinstance(max_tokens, int) or isinstance(max_tokens, bool) or max_tokens < 1:
         return "max_tokens: must be an integer >= 1"
     messages = body.get("messages")
@@ -155,6 +155,18 @@ def create_fake_upstream(config: FakeConfig | None = None) -> FastAPI:
                 "usage": {"input_tokens": input_tokens, "output_tokens": len(words)},
             }
         )
+
+    @app.post("/v1/messages/count_tokens")
+    async def count_tokens(request: Request) -> Response:
+        if config.api_key is not None and request.headers.get("x-api-key") != config.api_key:
+            return error_response(401, "invalid x-api-key")
+        try:
+            body = json.loads(await request.body())
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            body = None
+        if problem := _validate(body, needs_max_tokens=False):
+            return error_response(400, problem)
+        return JSONResponse({"input_tokens": fake_reply(body)[1]})
 
     async def _events(
         model: str, message_id: str, words: list[str], stop_reason: str, input_tokens: int

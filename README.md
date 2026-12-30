@@ -13,7 +13,7 @@ same test fixture) get paid for again and again. `llm-gateway` sits between thos
 
 It is deliberately small: one FastAPI app, one SQLite file, under 2,000 lines of Python in
 `src/`. It proxies `POST /v1/messages` with the same request and response shapes, including
-streaming. It ships a fake upstream with failure injection, so the tests and the benchmark
+streaming, and `POST /v1/messages/count_tokens`. It ships a fake upstream with failure injection, so the tests and the benchmark
 below run without an API key.
 
 ## What it does
@@ -84,12 +84,16 @@ One `POST /v1/messages` goes through these steps:
 7. **Record.** One row goes into the request log, and the tokens the upstream actually spent
    are added to the key's usage for the day.
 
+`POST /v1/messages/count_tokens` goes the same way with fewer steps: the key is checked, the
+request is sent with retries, and the count comes back. Counting is free, so it works for a client
+that is over budget, and it is not cached or logged.
+
 The gateway adds three headers to every proxied response and passes through `request-id`,
 `retry-after`, `retry-after-ms`, `x-should-retry` and the `anthropic-ratelimit-*` headers:
 
 | Header | Value |
 | --- | --- |
-| `x-gateway-cache` | `hit`, `miss` (cacheable, not stored yet) or `bypass` (not cacheable) |
+| `x-gateway-cache` | Not on token counts. `hit`, `miss` (cacheable, not stored yet) or `bypass` (not cacheable) |
 | `x-gateway-retries` | How many times the gateway retried this request |
 | `x-gateway-upstream-ms` | Time from the first upstream attempt to the final response, including waits between attempts |
 
@@ -498,7 +502,7 @@ Messages API error shape, so SDK clients raise the usual exception types.
 
 ## Limitations
 
-- Only `POST /v1/messages` is proxied. Token counting, Message Batches, the Files API and the
+- Only `POST /v1/messages` and token counting are proxied. Message Batches, the Files API and the
   Models API are not.
 - Budgets are soft limits: the request that crosses a limit finishes, and concurrent requests
   that passed the check before it are not stopped.

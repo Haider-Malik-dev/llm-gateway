@@ -194,6 +194,23 @@ class Gateway:
         response.headers["x-gateway-cache"] = "miss" if key_for_cache else "bypass"
         return self._finish(call, response, result=result, usage=usage, model=model, error=error)
 
+    async def count_tokens(self, request: Request) -> Response:
+        """Relay POST /v1/messages/count_tokens. It is free, so no budget, cache or log row."""
+        key = self._authenticate(request)
+        if isinstance(key, Response):
+            return key
+        raw = await request.body()
+        path = "/v1/messages/count_tokens"
+        result = await send_with_retries(
+            self.http,
+            lambda: self._upstream_request(request, raw, path),
+            self.policy,
+            rng=self.rng,
+        )
+        if result.response is None:
+            return self._transport_failure(result)
+        return self._relay(result.response, result)
+
     def _stream(
         self, call: _Call, upstream: httpx.Response, result: UpstreamResult
     ) -> StreamingResponse:
@@ -342,7 +359,9 @@ class Gateway:
             query=request.url.query,
         )
 
-    def _upstream_request(self, request: Request, raw: bytes) -> httpx.Request:
+    def _upstream_request(
+        self, request: Request, raw: bytes, url: str = "/v1/messages"
+    ) -> httpx.Request:
         headers = {"content-type": "application/json"}
         # The client headers that change what the API does. Everything else, including the
         # client's own credentials, stays at the gateway.
@@ -352,7 +371,6 @@ class Gateway:
             headers["anthropic-beta"] = betas
         if self.settings.upstream_api_key:
             headers["x-api-key"] = self.settings.upstream_api_key
-        url = "/v1/messages"
         if query := request.url.query:  # some clients call /v1/messages?beta=true
             url += f"?{query}"
         # The original bytes go upstream untouched; parsing was only for the gateway's checks.
@@ -478,6 +496,10 @@ def create_app(
     @app.post("/v1/messages")
     async def messages(request: Request) -> Response:
         return await gateway.messages(request)
+
+    @app.post("/v1/messages/count_tokens")
+    async def count_tokens(request: Request) -> Response:
+        return await gateway.count_tokens(request)
 
     @app.get("/stats", response_model=None)
     async def stats(
