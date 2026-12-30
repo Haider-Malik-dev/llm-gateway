@@ -52,3 +52,23 @@ async def test_a_row_that_does_not_fit_does_not_hold_up_the_others(make_gateway:
     assert (await gw.post(REQUEST)).status_code == 200
     assert (await gw.post({**REQUEST, "max_tokens": 65})).status_code == 200
     assert [entry.output_tokens for entry in gw.gateway.log.recent()] == [5]
+
+
+async def test_a_lock_while_old_rows_are_deleted_does_not_log_a_request_twice(
+    make_gateway: MakeGateway, monkeypatch: pytest.MonkeyPatch
+):
+    monkeypatch.setattr(app, "WRITE_PAUSE_S", 0.0)
+    monkeypatch.setattr("llmgateway.requestlog.PURGE_EVERY", 1)
+    gw = make_gateway(ScriptedUpstream().transport, log_days=30)
+    log, purge = gw.gateway.log, gw.gateway.log.purge_old
+    errors = [sqlite3.OperationalError("database is locked")]
+
+    def locked_once() -> int:
+        if errors:
+            raise errors.pop()
+        return purge()
+
+    monkeypatch.setattr(log, "purge_old", locked_once)
+    assert (await gw.post(REQUEST)).status_code == 200
+    assert (await gw.post({**REQUEST, "max_tokens": 65})).status_code == 200
+    assert len(log.recent()) == 2

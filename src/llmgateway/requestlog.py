@@ -83,14 +83,16 @@ class RequestLog:
         self.purge_old()
 
     def record(self, entry: LogEntry) -> None:
+        # Before the insert: if the file is locked here, the gateway calls this again, and a row
+        # that was already in would be written twice.
+        if (self._writes + 1) % PURGE_EVERY == 0:
+            self.purge_old()
         placeholders = ", ".join("?" * len(fields(LogEntry)))
         self.db.execute(
             f"INSERT INTO requests ({_COLUMNS}) VALUES ({placeholders})", astuple(entry)
         )
         self.db.commit()
         self._writes += 1
-        if self._writes % PURGE_EVERY == 0:
-            self.purge_old()
 
     def purge_old(self) -> int:
         """Delete rows older than `keep_days`. SQLite reuses their space for new ones."""
