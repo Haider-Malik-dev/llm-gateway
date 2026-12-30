@@ -5,7 +5,7 @@ import sys
 from datetime import UTC, datetime
 from pathlib import Path
 
-from llmgateway.config import Settings, load_env_file
+from llmgateway.config import DEFAULT_UPSTREAM_URL, Settings, load_env_file
 from llmgateway.db import connect
 from llmgateway.fake_upstream import FakeConfig, create_fake_upstream
 from llmgateway.keys import KeyStore
@@ -93,7 +93,10 @@ def build_parser() -> argparse.ArgumentParser:
 def cmd_serve(args: argparse.Namespace) -> int:
     import uvicorn
 
-    Settings.from_env()  # fail here with a readable message, not inside a worker
+    settings = Settings.from_env()  # fail here with a readable message, not inside a worker
+    if settings.upstream_api_key is None and settings.upstream_url == DEFAULT_UPSTREAM_URL:
+        # Every client would get "invalid x-api-key" and look for the fault in its own key.
+        raise ValueError("set GATEWAY_UPSTREAM_API_KEY, the key the gateway sends to the API")
     uvicorn.run(
         "llmgateway.app:create_app",
         factory=True,

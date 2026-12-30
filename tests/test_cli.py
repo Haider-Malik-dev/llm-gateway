@@ -93,3 +93,18 @@ def test_bad_settings_are_reported(monkeypatch: pytest.MonkeyPatch, capsys):
     assert "GATEWAY_CACHE_TTL='-1': Input should be greater than or equal to 0" in err
     assert "GATEWAY_MAX_RETRIES='lots': Input should be a valid integer" in err
     assert "cache_ttl_s" not in err and "pydantic" not in err
+
+
+def test_serve_needs_the_key_of_the_real_api(monkeypatch: pytest.MonkeyPatch, tmp_path, capsys):
+    started = []
+    monkeypatch.setattr("uvicorn.run", lambda *args, **kwargs: started.append(kwargs["port"]))
+    monkeypatch.chdir(tmp_path)  # no .env here
+
+    assert main(["serve"]) == 2
+    assert "GATEWAY_UPSTREAM_API_KEY" in capsys.readouterr().err
+    monkeypatch.setenv("GATEWAY_UPSTREAM_URL", "http://127.0.0.1:9000")  # the fake needs none
+    assert main(["serve", "--port", "1"]) == 0
+    monkeypatch.delenv("GATEWAY_UPSTREAM_URL")
+    monkeypatch.setenv("GATEWAY_UPSTREAM_API_KEY", "sk-test")
+    assert main(["serve", "--port", "2"]) == 0
+    assert started == [1, 2]

@@ -150,7 +150,8 @@ llm-gateway keys create billing-bot --daily-input 2000000 --daily-output 200000
 llm-gateway serve                    # http://127.0.0.1:8000
 ```
 
-`serve` reads `.env` from the working directory. The real key never leaves the gateway; each
+`serve` reads `.env` from the working directory, and stops with a message when the key for the real
+API is missing or the upstream URL is not one. The real key never leaves the gateway; each
 app gets its own `gw-...` key.
 
 ### The Anthropic SDK through the gateway

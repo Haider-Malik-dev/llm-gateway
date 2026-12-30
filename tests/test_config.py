@@ -60,6 +60,13 @@ def test_invalid_values_are_rejected(monkeypatch: pytest.MonkeyPatch):
         Settings.from_env()
 
 
+@pytest.mark.parametrize("url", ["api.anthropic.com", "localhost:9000", "http://", "ftp://x.test"])
+def test_an_upstream_url_that_cannot_work_is_rejected(monkeypatch: pytest.MonkeyPatch, url: str):
+    monkeypatch.setenv("GATEWAY_UPSTREAM_URL", url)
+    with pytest.raises(ValueError, match=r"GATEWAY_UPSTREAM_URL=.*: must start with http://"):
+        Settings.from_env()
+
+
 @pytest.mark.parametrize(
     "raw",
     ["not json", "[1, 2]", '{"m": [1]}', '{"m": [1, -2]}', '{"m": ["1", 2]}', '{"m": [true, 1]}'],

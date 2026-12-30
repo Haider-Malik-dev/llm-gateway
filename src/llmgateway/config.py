@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from dotenv import find_dotenv, load_dotenv
 from pydantic import BaseModel, Field, ValidationError, field_validator
@@ -98,7 +99,10 @@ class Settings(BaseModel):
 
     @field_validator("upstream_url")
     @classmethod
-    def _strip_slash(cls, value: str) -> str:
+    def _http_url(cls, value: str) -> str:
+        parts = urlsplit(value)
+        if parts.scheme not in ("http", "https") or not parts.hostname:
+            raise ValueError(f"must start with http:// or https://, as in {DEFAULT_UPSTREAM_URL}")
         return value.rstrip("/")
 
     @classmethod
@@ -114,7 +118,9 @@ class Settings(BaseModel):
         except ValidationError as exc:
             # Name what the user set. Pydantic only knows the field behind it.
             problems = [
-                f"{ENV_NAMES[str(e['loc'][0])]}={e['input']!r}: {e['msg']}" for e in exc.errors()
+                f"{ENV_NAMES[str(e['loc'][0])]}={e['input']!r}: "
+                + e["msg"].removeprefix("Value error, ")
+                for e in exc.errors()
             ]
             raise ValueError("; ".join(problems)) from exc
 
