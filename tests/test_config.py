@@ -1,7 +1,6 @@
 from pathlib import Path
 
 import pytest
-from pydantic import ValidationError
 
 from llmgateway.config import DEFAULT_PRICES, Settings, parse_prices
 
@@ -56,7 +55,7 @@ def test_empty_env_value_means_default(monkeypatch: pytest.MonkeyPatch):
 
 def test_invalid_values_are_rejected(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setenv("GATEWAY_MAX_RETRIES", "-1")
-    with pytest.raises(ValidationError):
+    with pytest.raises(ValueError, match="GATEWAY_MAX_RETRIES"):
         Settings.from_env()
 
 

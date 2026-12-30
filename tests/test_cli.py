@@ -64,5 +64,10 @@ def test_negative_budget_is_a_usage_error(tmp_path: Path, capsys: pytest.Capture
 
 def test_bad_settings_are_reported(monkeypatch: pytest.MonkeyPatch, capsys):
     monkeypatch.setenv("GATEWAY_CACHE_TTL", "-1")
+    monkeypatch.setenv("GATEWAY_MAX_RETRIES", "lots")
     assert main(["serve"]) == 2
-    assert "cache_ttl_s" in capsys.readouterr().err
+    err = capsys.readouterr().err
+    # The names the user set, not the names of the fields behind them.
+    assert "GATEWAY_CACHE_TTL='-1': Input should be greater than or equal to 0" in err
+    assert "GATEWAY_MAX_RETRIES='lots': Input should be a valid integer" in err
+    assert "cache_ttl_s" not in err and "pydantic" not in err

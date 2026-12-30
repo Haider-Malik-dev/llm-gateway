@@ -5,7 +5,7 @@ import os
 from pathlib import Path
 
 from dotenv import find_dotenv, load_dotenv
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, ValidationError, field_validator
 
 DEFAULT_MODEL = "claude-opus-5-5"
 DEFAULT_UPSTREAM_URL = "https://api.anthropic.com"
@@ -87,7 +87,14 @@ class Settings(BaseModel):
         raw_prices = os.environ.get("GATEWAY_PRICES")
         if raw_prices:
             values["prices"] = {**DEFAULT_PRICES, **parse_prices(raw_prices)}
-        return cls.model_validate(values)
+        try:
+            return cls.model_validate(values)
+        except ValidationError as exc:
+            # Name what the user set. Pydantic only knows the field behind it.
+            problems = [
+                f"{ENV_NAMES[str(e['loc'][0])]}={e['input']!r}: {e['msg']}" for e in exc.errors()
+            ]
+            raise ValueError("; ".join(problems)) from exc
 
 
 def load_env_file() -> None:
