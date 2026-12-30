@@ -92,6 +92,18 @@ def test_cache_read_discount_of_models_added_by_the_user():
     assert estimate_cost(prices, "claude-opus-5", usage) == pytest.approx(0.50)
 
 
+def test_dated_model_ids_are_priced_by_their_short_name():
+    usage = Usage(input_tokens=1_000_000, cache_read_input_tokens=1_000_000)
+    prices = {"claude-opus-5-5": (4.0, 20.0), "claude-haiku-4-5": (1.0, 5.0)}
+    assert estimate_cost(prices, "claude-haiku-4-5-20251001", usage) == pytest.approx(1.0 + 0.10)
+    # The discount on cache reads is looked up by the short name too.
+    assert estimate_cost(prices, "claude-opus-5-5-20261001", usage) == pytest.approx(4.0 + 0.20)
+    # A price for the exact id wins, and only a date is dropped.
+    own = {**prices, "claude-haiku-4-5-20251001": (3.0, 5.0)}
+    assert estimate_cost(own, "claude-haiku-4-5-20251001", usage) == pytest.approx(3.0 + 0.30)
+    assert estimate_cost(prices, "claude-haiku-4-5-preview", usage) is None
+
+
 def test_cache_writes_are_priced_by_how_long_they_live():
     usage = Usage.from_message(
         {

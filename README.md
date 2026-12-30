@@ -320,6 +320,8 @@ The built-in price table in `config.py` has `claude-opus-5-5` ($4 / $20), `claud
 writes cost 1.25x the input rate, or 2x with a one-hour lifetime. Cache reads cost 0.05x on
 Opus 5.5 and Sonnet 5.5 and 0.1x on Haiku 5.5. A model added through `GATEWAY_PRICES` gets its
 read rate from `CACHE_READ_MULTIPLIERS` in `config.py`, and 0.1x if it is not listed there.
+A dated id such as `claude-haiku-4-5-20251001` uses the price of the short name unless it has
+its own.
 
 `llm-gateway serve` takes `--host` (default `127.0.0.1`), `--port` (8000), `--workers`,
 `--access-log` and `--log-level`. `llm-gateway fake-upstream --help` lists the failure

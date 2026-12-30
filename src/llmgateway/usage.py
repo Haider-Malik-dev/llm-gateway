@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass, fields
 from typing import Any
@@ -13,6 +14,9 @@ from llmgateway.config import (
     CACHE_WRITE_5M_MULTIPLIER,
     DEFAULT_CACHE_READ_MULTIPLIER,
 )
+
+# The date in a pinned model id, as in claude-haiku-4-5-20251001.
+_DATE_SUFFIX = re.compile(r"-20\d{6}$")
 
 
 @dataclass
@@ -52,10 +56,18 @@ class Usage:
 def estimate_cost(
     prices: Mapping[str, tuple[float, float]], model: str | None, usage: Usage
 ) -> float | None:
-    """List-price cost in USD, or None when the model is not in the price table."""
-    if model is None or model not in prices:
+    """List-price cost in USD, or None when the model is not in the price table.
+
+    The API reports the dated id of some models even when the request used the short name, so
+    a dated id without a price of its own is looked up without the date.
+    """
+    if model is None:
         return None
-    input_price, output_price = prices[model]
+    short_name = _DATE_SUFFIX.sub("", model)
+    price = prices.get(model) or prices.get(short_name)
+    if price is None:
+        return None
+    input_price, output_price = price
     written_1h = usage.cache_creation_1h_input_tokens
     written_5m = usage.cache_creation_input_tokens - written_1h
     # Everything on the input side, in units of one uncached input token.
@@ -64,7 +76,7 @@ def estimate_cost(
         + written_5m * CACHE_WRITE_5M_MULTIPLIER
         + written_1h * CACHE_WRITE_1H_MULTIPLIER
         + usage.cache_read_input_tokens
-        * CACHE_READ_MULTIPLIERS.get(model, DEFAULT_CACHE_READ_MULTIPLIER)
+        * CACHE_READ_MULTIPLIERS.get(short_name, DEFAULT_CACHE_READ_MULTIPLIER)
     )
     return (input_units * input_price + usage.output_tokens * output_price) / 1_000_000
 

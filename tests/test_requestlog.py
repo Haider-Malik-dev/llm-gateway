@@ -106,6 +106,19 @@ async def test_stats_endpoint(make_gateway: MakeGateway):
     assert stats["by_client"][0]["client"] == "test-client"
 
 
+async def test_a_dated_model_id_in_the_answer_is_priced(make_gateway: MakeGateway):
+    # The API may answer a request for claude-haiku-4-5 with the dated id it resolved to.
+    dated = message(model="claude-haiku-4-5-20251001", input_tokens=1000, output_tokens=100)
+    gw = make_gateway(ScriptedUpstream(ok(dated)).transport, prices={"claude-haiku-4-5": (1, 5)})
+
+    await gw.post({**REQUEST, "model": "claude-haiku-4-5"})
+
+    row = gw.gateway.log.recent(1)[0]
+    assert row.model == "claude-haiku-4-5-20251001"
+    assert row.cost_usd == pytest.approx((1000 * 1 + 100 * 5) / 1_000_000)
+    assert gw.gateway.log.stats()["unpriced_requests"] == 0
+
+
 async def test_stats_need_the_admin_token_when_one_is_set(make_gateway: MakeGateway):
     gw = make_gateway(ScriptedUpstream().transport, admin_token="s3cret")
 
