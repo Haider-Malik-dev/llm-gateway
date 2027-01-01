@@ -79,6 +79,30 @@ def test_dotenv_is_read_from_the_working_directory(
     assert KeyStore(connect(tmp_path / "from-dotenv.sqlite3")).list()[0].name == "app"
 
 
+@pytest.mark.parametrize("command", [["list"], ["revoke", "key_1"]])
+def test_a_wrong_path_is_not_an_empty_list_of_keys(tmp_path: Path, capsys, command: list[str]):
+    missing = tmp_path / "typo.sqlite3"
+    assert main(["keys", "--db", str(missing), *command]) == 2
+    assert f"no database at {missing}" in capsys.readouterr().err
+    assert not missing.exists()
+
+
+def test_a_file_that_is_no_database_is_reported(tmp_path: Path, capsys):
+    notes = tmp_path / "notes.txt"
+    notes.write_text("Ask billing for the key. " * 50, encoding="utf-8")
+    assert main(["keys", "--db", str(notes), "list"]) == 2
+    assert f"error: cannot use {notes}: file is not a database" in capsys.readouterr().err
+
+
+def test_a_dotenv_file_in_utf16_is_reported(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+):
+    (tmp_path / ".env").write_text("GATEWAY_DB=gw.sqlite3\n", encoding="utf-16")
+    monkeypatch.chdir(tmp_path)
+    assert main(["keys", "list"]) == 2
+    assert ".env is not UTF-8 text" in capsys.readouterr().err
+
+
 def test_negative_budget_is_a_usage_error(tmp_path: Path, capsys: pytest.CaptureFixture[str]):
     code = main(
         ["keys", "--db", str(tmp_path / "gw.sqlite3"), "create", "x", "--daily-input", "-5"]

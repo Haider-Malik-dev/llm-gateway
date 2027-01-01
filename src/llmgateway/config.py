@@ -132,7 +132,11 @@ def load_env_file() -> None:
     installed package is site-packages, not the directory the command was run in. Variables
     already set in the environment win.
     """
-    load_dotenv(find_dotenv(usecwd=True))
+    path = find_dotenv(usecwd=True)
+    try:
+        load_dotenv(path)
+    except UnicodeDecodeError as exc:  # what `echo ... > .env` writes in Windows PowerShell
+        raise ValueError(f"{path} is not UTF-8 text; save it as UTF-8 and try again") from exc
 
 
 def parse_prices(raw: str) -> dict[str, tuple[float, float]]:

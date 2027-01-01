@@ -255,7 +255,9 @@ key and the running gateway uses the new budget from the next request, so a clie
 at noon can go on without a redeploy.
 
 The `keys` commands work on the database file directly (`--db`, or `GATEWAY_DB`), so they need
-to run where that file is. A revoked key is rejected on its next request.
+to run where that file is. Only `keys create` makes a new file; the others stop when there is none,
+so a mistyped path doesn't look like a gateway without keys. A revoked key is rejected on its next
+request.
 
 ### Stats
 

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import io
+import sqlite3
 import sys
 from datetime import UTC, datetime
 from pathlib import Path
@@ -19,11 +20,11 @@ def main(argv: list[str] | None = None) -> int:
         # A pipe on Windows gets the local code page, which cannot hold every client name.
         if isinstance(stream, io.TextIOWrapper):
             stream.reconfigure(encoding="utf-8")
-    load_env_file()
     args = build_parser().parse_args(argv)
     try:
+        load_env_file()
         return args.handler(args)
-    except ValueError as exc:
+    except (ValueError, sqlite3.Error) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
 
@@ -143,8 +144,18 @@ def cmd_fake_upstream(args: argparse.Namespace) -> int:
     return 0
 
 
-def _key_store(args: argparse.Namespace) -> KeyStore:
-    return KeyStore(connect(args.db or Settings.from_env().db_path))
+def _key_store(args: argparse.Namespace, *, new: bool = False) -> KeyStore:
+    path = args.db or Settings.from_env().db_path
+    if not new and not path.exists():
+        # SQLite would make an empty one here, and every key would seem to be gone.
+        raise ValueError(
+            f"no database at {path.absolute()}; check --db or GATEWAY_DB "
+            "(only `keys create` makes a new one)"
+        )
+    try:
+        return KeyStore(connect(path))
+    except sqlite3.Error as exc:
+        raise ValueError(f"cannot use {path}: {exc}") from exc
 
 
 def _tokens_or_unlimited(text: str) -> int | None:
@@ -159,7 +170,7 @@ def _budget(value: int | None) -> str:
 
 
 def cmd_keys_create(args: argparse.Namespace) -> int:
-    store = _key_store(args)
+    store = _key_store(args, new=True)
     key, secret = store.create(
         args.name, daily_input_tokens=args.daily_input, daily_output_tokens=args.daily_output
     )
