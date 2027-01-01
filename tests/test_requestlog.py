@@ -62,6 +62,14 @@ def test_stats_summarise_the_window(tmp_path: Path):
     assert {row["model"] for row in stats["by_model"]} == {"claude-opus-5-5", "claude-mystery"}
 
 
+def test_a_client_that_leaves_is_not_an_error(tmp_path: Path):
+    log = RequestLog(connect(tmp_path / "log.sqlite3"), clock=lambda: 10_000.0)
+    log.record(entry(stream=True, error="client_disconnected"))
+    log.record(entry(stream=True, error="upstream_stream_broken"))
+    stats = log.stats(hours=1)
+    assert (stats["ok"], stats["errors"]) == (1, 1)
+
+
 def test_empty_log(tmp_path: Path):
     stats = RequestLog(connect(tmp_path / "log.sqlite3")).stats()
     assert stats["requests"] == 0 and stats["cache_hit_rate"] == 0.0

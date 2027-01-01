@@ -291,6 +291,8 @@ After the requests above (trimmed; `by_model` has the same fields as `by_client`
 Token totals in the log include responses served from the cache, at zero cost, which is why
 they are higher than the key's usage in `keys list`: cache hits do not count against budgets.
 `unpriced_requests` counts successful requests for a model missing from the price table.
+`errors` also counts streams that failed after their 200 was sent; `by_status` has the status the
+client saw.
 
 ### Docker
 

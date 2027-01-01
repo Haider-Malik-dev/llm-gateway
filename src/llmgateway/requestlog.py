@@ -32,6 +32,10 @@ CREATE INDEX IF NOT EXISTS requests_ts ON requests (ts);
 """
 
 
+# A stream has sent its 200 by the time it fails, so the status alone would count it as answered.
+# A client that leaves before the end is nobody's error.
+FAILED = "(status >= 400 OR COALESCE(error, 'client_disconnected') != 'client_disconnected')"
+
 # With a limit on their age, old rows are deleted at startup and every this many requests.
 PURGE_EVERY = 1000
 
@@ -113,7 +117,7 @@ class RequestLog:
         since = self.clock() - hours * 3600
         where = "FROM requests WHERE ts >= ?"
         totals = self.db.execute(
-            "SELECT COUNT(*), SUM(status < 400), SUM(cache_hit), SUM(retries), SUM(retries > 0),"
+            f"SELECT COUNT(*), SUM(NOT {FAILED}), SUM(cache_hit), SUM(retries), SUM(retries > 0),"
             " SUM(input_tokens), SUM(output_tokens), SUM(cost_usd),"
             " SUM(status = 200 AND cache_hit = 0 AND cost_usd IS NULL) " + where,
             (since,),
@@ -158,7 +162,7 @@ class RequestLog:
 
     def _group(self, column: str, where: str, since: float) -> list[dict[str, Any]]:
         rows = self.db.execute(
-            f"SELECT {column}, COUNT(*), SUM(status >= 400), SUM(cache_hit), SUM(input_tokens),"
+            f"SELECT {column}, COUNT(*), SUM({FAILED}), SUM(cache_hit), SUM(input_tokens),"
             f" SUM(output_tokens), SUM(cost_usd) {where} GROUP BY {column} ORDER BY 2 DESC",
             (since,),
         ).fetchall()

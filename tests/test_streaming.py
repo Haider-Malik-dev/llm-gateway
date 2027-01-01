@@ -118,6 +118,19 @@ async def test_error_event_from_upstream_is_logged(make_gateway: MakeGateway):
     assert gw.gateway.log.recent(1)[0].error == "overloaded_error"
 
 
+async def test_a_stream_that_fails_halfway_is_an_error_in_the_stats(make_gateway: MakeGateway):
+    error = {"type": "error", "error": {"type": "overloaded_error", "message": "Overloaded"}}
+    upstream = ScriptedUpstream(sse([*stream_events()[:4], error]), sse())
+    gw = make_gateway(upstream.transport)
+    await gw.post(STREAM_REQUEST)
+    await gw.post(STREAM_REQUEST)
+
+    stats = gw.gateway.log.stats()
+    assert (stats["ok"], stats["errors"]) == (1, 1)
+    assert stats["by_status"] == {"200": 2}  # the status the clients saw
+    assert stats["by_client"][0]["errors"] == stats["by_model"][0]["errors"] == 1
+
+
 async def test_sdk_streaming_through_the_gateway(make_gateway: MakeGateway):
     upstream = ScriptedUpstream(sse(stream_events(input_tokens=25, output_tokens=4)))
     gw = make_gateway(upstream.transport)
