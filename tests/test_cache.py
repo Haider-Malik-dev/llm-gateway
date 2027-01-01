@@ -72,6 +72,20 @@ def test_plain_request_is_cacheable():
             {},
             "url_source",
         ),
+        (
+            {
+                "messages": [
+                    {
+                        "role": "user",
+                        "content": [
+                            {"type": "document", "source": {"type": "content", "content": [CHART]}}
+                        ],
+                    }
+                ]
+            },
+            {},
+            "url_source",
+        ),
     ],
 )
 def test_unsafe_requests_are_not_cached(extra, headers, reason):

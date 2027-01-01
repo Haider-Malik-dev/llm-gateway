@@ -79,8 +79,10 @@ def _has_url_source(messages: Any) -> bool:
             pending += item
         elif isinstance(item, dict):
             source = item.get("source")
-            if isinstance(source, dict) and source.get("type") == "url":
-                return True
+            if isinstance(source, dict):
+                if source.get("type") == "url":
+                    return True
+                pending.append(source.get("content"))  # a document made of blocks
             pending.append(item.get("content"))  # a message's blocks, or a tool result's
     return False
 
