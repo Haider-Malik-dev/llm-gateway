@@ -11,7 +11,7 @@ same test fixture) get paid for again and again. `llm-gateway` sits between thos
 `api.anthropic.com` and handles it in one place. Apps keep using the official SDK; they change
 `base_url` and use a key the gateway issued instead of the real Anthropic key.
 
-It is deliberately small: one FastAPI app, one SQLite file, under 2,000 lines of Python in
+It is deliberately small: one FastAPI app, one SQLite file, about 2,000 lines of Python in
 `src/`. It proxies `POST /v1/messages` with the same request and response shapes, including
 streaming, and `POST /v1/messages/count_tokens`. It ships a fake upstream with failure injection, so the tests and the benchmark
 below run without an API key.

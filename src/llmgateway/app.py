@@ -11,7 +11,7 @@ import time
 from collections import deque
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import partial
 from typing import Any
 
@@ -171,15 +171,19 @@ class Gateway:
             stream=call.stream,
             rng=self.rng,
         )
+        if call.stream and (opened := result.response) is not None:
+            if opened.status_code == 200:
+                return self._stream(call, opened, result)
+            try:
+                await opened.aread()  # an error answer is one small JSON body, no stream
+            except httpx.HTTPError as exc:  # the connection broke inside it
+                result = replace(result, response=None, error=exc)
+            finally:
+                await opened.aclose()
         if result.response is None:
             error = "timeout" if isinstance(result.error, httpx.TimeoutException) else "connection"
             return self._finish(call, self._transport_failure(result), result=result, error=error)
         upstream = result.response
-        if call.stream:
-            if upstream.status_code == 200:
-                return self._stream(call, upstream, result)
-            await upstream.aread()  # an error answer is one small JSON body, not a stream
-            await upstream.aclose()
 
         usage = model = error = None
         if upstream.status_code == 200:

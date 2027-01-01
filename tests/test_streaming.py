@@ -87,6 +87,21 @@ class BreaksMidway(httpx.AsyncByteStream):
         raise httpx.ReadError("connection reset")
 
 
+async def test_an_error_answer_that_breaks_off_is_a_502_with_a_log_row(make_gateway: MakeGateway):
+    upstream = ScriptedUpstream(
+        lambda request: httpx.Response(400, stream=BreaksMidway(b'{"type": "error", "er'))
+    )
+    gw = make_gateway(upstream.transport)
+
+    response = await gw.post(STREAM_REQUEST)
+
+    assert response.status_code == 502
+    assert response.json()["error"]["type"] == "api_error"
+    assert "connection failed after 0 retries: ReadError" in response.text
+    row = gw.gateway.log.recent(1)[0]
+    assert (row.status, row.error) == (502, "connection")
+
+
 async def test_upstream_dropping_mid_stream_ends_with_an_error_event(make_gateway: MakeGateway):
     first_part = sse_bytes(stream_events()[:4])
     upstream = ScriptedUpstream(
